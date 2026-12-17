@@ -41,14 +41,42 @@ const go = (act, label, cls = '', off = false, tip = '') =>
 const mainBtn = (act, t, off) => go(act, t + icon('arrow'), 'primary', off);
 const face = (id) =>
   '<span class="face" style="--pic:url(art/face' + id + '.webp);--color:' + actors[id].color + '"></span>';
-const art = (i, c = '') =>
-  '<span class="item ' +
-  c +
-  '" style="--xy:' +
-  ((i % 4) * 100) / 3 +
-  '% ' +
-  (Math.floor(i / 4) * 100) / 3 +
-  '%"></span>';
+
+function relicStyle(i) {
+  const sheet = Math.floor(i / 16) || '';
+  return (
+    '--tint:' +
+    ['', '#284043', '#25473e', '#203f52', '#474133', '#512f37'][relicGroup(i)] +
+    ';--atlas:url(art/relics' +
+    sheet +
+    '.webp);--xy:' +
+    ((i % 4) * 100) / 3 +
+    '% ' +
+    ((Math.floor(i / 4) % 4) * 100) / 3 +
+    '%'
+  );
+}
+const art = (i, c = '') => '<span class="item ' + c + '" style="' + relicStyle(i) + '"></span>';
+function relicButton(i, act, selected = false) {
+  const title = relics[i][0] + ' · ' + relics[i][1];
+  return (
+    '<button aria-label="' +
+    relics[i][0] +
+    '" data-id="' +
+    String(i + 1).padStart(3, '0') +
+    '" class="item ' +
+    (selected ? 'selected' : '') +
+    '" style="' +
+    relicStyle(i) +
+    '" title="' +
+    title +
+    '" data-go="' +
+    act +
+    ':' +
+    i +
+    '"></button>'
+  );
+}
 const join = (a) => a.join('');
 const over = (t) => '<div class="eyebrow">' + t + '</div>';
 const choose = (act, label, desc, picked, off) =>
@@ -175,13 +203,13 @@ function home() {
         icon('more'),
       'start light',
     ) +
-    go('archive', icon('badge') + '收藏品陈列') +
+    go('archive', icon('badge') + '树海物质编目') +
     go('help', icon('book') + '作战指南') +
     go('history', icon('target') + '探索记录') +
     go('modules', icon('bag') + '模组整备') +
     (r ? go('reset', '重新探索', 'reset') : '') +
     '</nav></section><div class="homefoot between"><div class="row">' +
-    over('FIELD OPS　//　V.0.1.0') +
+    over('FIELD OPS　//　V.0.2.0') +
     '<span class="stripes"></span></div>' +
     over('BLACKFLOW　 /　SECTOR 01') +
     '</div>' +
@@ -251,8 +279,7 @@ function setup() {
   );
 }
 function collect(i) {
-  if (i === undefined || r.items.includes(i)) return;
-  r.items.push(i);
+  if (!receiveRelic(r, i)) return;
   if (!meta.found.includes(i)) meta.found.push(i);
   const combo = fused(r.items).find((f) => f.slice(0, 2).includes(i));
   if (combo) toast('藏品共鸣 · ' + combo[2] + '　' + combo[3]);
@@ -328,14 +355,9 @@ function mapScreen() {
     'home',
     '<div class="between"><div class="belt">' +
       go('bag', '藏品　' + r.items.length, 'bare') +
-      join(
-        r.items.map((i) =>
-          go('inspect:' + i, '', 'item', false, relics[i][0]).replace(
-            'class="item"',
-            'class="item" style="--xy:' + ((i % 4) * 100) / 3 + '% ' + (Math.floor(i / 4) * 100) / 3 + '%"',
-          ),
-        ),
-      ) +
+      '<div class="strip">' +
+      join(r.items.map((i) => relicButton(i, 'inspect'))) +
+      '</div>' +
       '</div>' +
       '<div class="row">' +
       go('retire', '结束探索', 'bare') +
@@ -505,59 +527,86 @@ function guide() {
       '<p>红圈落下前离开，避开紫色陷阱。房间左右中段有门，探索侧厅可取补给。击杀与支援自动活化全队藏品，战后重置。</p>',
   );
 }
-function book(bag = false, selected) {
-  const ids = bag ? r.items : relics.map((_, i) => i);
-  const i = selected ?? ids[0];
+
+let catalogFilter = 0;
+function book(bag = false, selected, filter = catalogFilter) {
+  catalogFilter = filter;
+  const group = catalogGroups[filter];
+  const source = bag ? r.items : relics.map((_, i) => i);
+  const ids = source.filter((i) => {
+    if (!filter) return true;
+    if (group === '共鸣') return fusions.some(([a, b]) => i === a || i === b);
+    if (group === '未发现') return !meta.found.includes(i);
+    return relicGroup(i) === filter;
+  });
+  const i = ids.includes(selected) ? selected : ids[0];
+  const detail =
+    i === undefined
+      ? '<p>此分类暂无藏品</p>'
+      : '<div class="specimen" style="' +
+        relicStyle(i) +
+        '">' +
+        art(i, 'big') +
+        '</div>' +
+        over(
+          'NO. ' +
+            String(i + 1).padStart(3, '0') +
+            '　/　' +
+            catalogGroups[relicGroup(i)] +
+            '　/　' +
+            (meta.found.includes(i) ? '已发现' : '未发现'),
+        ) +
+        '<h2>' +
+        relics[i][0] +
+        '</h2><p>' +
+        relics[i][1] +
+        '</p><em>' +
+        (permanent.has(i) ? '类型' : '活化') +
+        '　' +
+        relics[i][2] +
+        '</em>' +
+        join(
+          fusions
+            .filter(([a, b]) => a === i || b === i)
+            .map(([a, b, c, d]) => {
+              const pair = a === i ? b : a;
+              return (
+                '<div class="combo"><strong>共鸣 · ' +
+                c +
+                (bag && source.includes(pair) ? '　✓ 生效' : '') +
+                '</strong><p>与「' +
+                relics[pair][0] +
+                '」同时持有</p><p>' +
+                d +
+                '</p></div>'
+              );
+            }),
+        ) +
+        '<p class="field-note">' +
+        fieldNotes[i] +
+        '</p>';
+  const columns =
+    '<div class="catalog"><div class="items">' +
+    join(ids.map((j) => relicButton(j, bag ? 'carried' : 'show', j === i))) +
+    '</div><div class="detail stack">' +
+    detail +
+    '</div></div>';
+  const scroll = selected !== undefined ? dialog.querySelector('.items')?.scrollTop : 0;
   pop(
-    (bag ? '随行藏品' : '收藏品陈列') + '　' + (bag ? ids.length : meta.found.length + ' / 16'),
-    '<div class="items">' +
+    (bag ? '随行藏品' : '树海物质编目') +
+      '　' +
+      (bag ? source.length : meta.found.length + ' / ' + relics.length),
+    '<div class="filters">' +
       join(
-        ids.map((j) =>
-          go(
-            (bag ? 'inspect' : 'show') + ':' + j,
-            '',
-            'item ' + (j === i ? 'selected' : ''),
-            false,
-            relics[j][0],
-          ).replace(
-            'class="item ',
-            'style="--xy:' + ((j % 4) * 100) / 3 + '% ' + (Math.floor(j / 4) * 100) / 3 + '%" class="item ',
-          ),
+        catalogGroups.map((name, j) =>
+          go((bag ? 'filterBag' : 'filter') + ':' + j, name, filter === j ? 'selected' : ''),
         ),
       ) +
       '</div>' +
-      (ids.length
-        ? '<div class="row">' +
-          art(i, 'big') +
-          '<div class="stack">' +
-          over(
-            'NO. ' +
-              String(i + 1).padStart(3, '0') +
-              '　 /　' +
-              (meta.found.includes(i) ? '已发现' : '未发现'),
-          ) +
-          '<h2>' +
-          relics[i][0] +
-          '</h2><p>' +
-          relics[i][1] +
-          '</p><em>' +
-          ([4, 5].includes(i) ? '常驻' : '活化') +
-          '　' +
-          relics[i][2] +
-          '</em>' +
-          join(
-            fusions
-              .filter((f) => f.slice(0, 2).includes(i))
-              .map(
-                ([a, b, c, d]) =>
-                  '<p>共鸣「' + c + '」　' + relics[a][0] + ' + ' + relics[b][0] + '<br>' + d + '</p>',
-              ),
-          ) +
-          '</div></div>'
-        : '尚未获得收藏品'),
+      columns,
   );
+  dialog.querySelector('.items').scrollTop = scroll || 0;
 }
-
 function modules() {
   pop(
     '模组整备　/　档案点 ' + meta.points,
@@ -644,26 +693,41 @@ function display() {
     end = '';
   if (type === 'prize' || type === 'shop') {
     const shop = type === 'shop';
+    const shopPrice = expeditionBonus(r).price;
     label = shop ? '树海行商' : r.won ? '作战胜利' : '初始收藏品';
     sub = shop
-      ? '每件藏品 6 古币。点击购买后仍可继续选购。'
+      ? '每件藏品 ' + shopPrice + ' 古币。点击购买后仍可继续选购。'
       : (r.won ? r.summary + '　/　' : '') + '选择一件藏品带走';
     body = join(
       r.picks.map(
         (i) =>
-          '<div class="tile stack">' +
-          over('NO. ' + String(i + 1).padStart(3, '0')) +
+          '<div class="tile stack' +
+          (relicGroup(i) === 5 ? ' risky' : '') +
+          '">' +
+          over('NO. ' + String(i + 1).padStart(3, '0') + '　/　' + catalogGroups[relicGroup(i)]) +
           art(i, 'big') +
           '<h2>' +
           relics[i][0] +
           '</h2><p>' +
           relics[i][1] +
           '</p><small>' +
-          ([4, 5].includes(i) ? '常驻' : '活化') +
+          (permanent.has(i) ? '类型' : '活化') +
           '　' +
           relics[i][2] +
           '</small>' +
-          mainBtn('take:' + i, shop ? '购买　6 古币' : '带走', shop && r.coins < 6) +
+          join(
+            fusions
+              .filter(([a, b]) => i === a || i === b)
+              .map(
+                ([a, b, c]) =>
+                  '<em>' +
+                  (r.items.includes(i === a ? b : a)
+                    ? '可触发「' + c + '」'
+                    : '共鸣搭档 · ' + relics[i === a ? b : a][0]) +
+                  '</em>',
+              ),
+          ) +
+          mainBtn('take:' + i, shop ? '购买　' + shopPrice + ' 古币' : '带走', shop && r.coins < shopPrice) +
           '</div>',
       ),
     );
@@ -671,6 +735,7 @@ function display() {
     end = shop
       ? go('buy', '购买专精资料　5 古币', '', r.coins < 5) + mainBtn('next', '离开')
       : go('skip', '放弃藏品，古币 +3');
+    if (r.items.includes(55) && !r.rerolled && r.picks.length) end += go('reroll', '远望镜 · 免费刷新');
   } else if (type === 'camp' || type === 'event') {
     const camp = type === 'camp';
     label = camp ? '安全屋 · 熄火车站' : '没有回信的灯塔';
@@ -710,7 +775,8 @@ function display() {
 function done() {
   const b = game,
     win = b.finished === 'win',
-    boss = r.node === 'boss';
+    boss = r.node === 'boss',
+    bonus = expeditionBonus(r);
   game = null;
   field.hidden = true;
   ui.hidden = false;
@@ -720,11 +786,11 @@ function done() {
       cur = b.team[j];
     old.rescue = cur.rescue;
     const max = actors[cur.id].max;
-    old.hp = win ? (cur.hp ? Math.min(max, cur.hp + max * 0.16) : 0) : max * 0.65;
+    old.hp = win ? (cur.hp ? Math.min(max, cur.hp + (max * bonus.heal) / 100) : 0) : max * 0.65;
   }
   r.kills += b.kills;
   if (!win) {
-    const loss = boss ? 4 : r.node === 'danger' ? 3 : 2;
+    const loss = (boss ? 4 : r.node === 'danger' ? 3 : 2) - bonus.insurance;
     r.life -= loss;
     if (r.life <= 0) return finish('探索中止 · 迷失树海');
     r.stage = 'lost';
@@ -735,7 +801,7 @@ function done() {
       (boss ? '必须战胜本层首领才能继续。' : '此次作战无奖励。');
   } else {
     const extra = r.node === 'danger' || boss;
-    const cash = 5 + b.loot + (extra ? 3 : 0);
+    const cash = 5 + bonus.cash + b.loot + (extra ? 3 : 0);
     r.level++;
     r.won++;
     r.hope += 2;
@@ -748,7 +814,9 @@ function done() {
     r.summary =
       '歼灭 ' +
       b.kills +
-      '　存活者恢复 16%　希望 +2　古币 +' +
+      '　存活者恢复 ' +
+      bonus.heal +
+      '%　希望 +2　古币 +' +
       cash +
       (extra ? '　资料 +1' : '') +
       (boss ? '　档案点 +1' : '');
@@ -760,6 +828,7 @@ function done() {
       }
     }
     r.stage = 'prize';
+    r.rerolled = false;
     r.picks = choices(r);
   }
   display();
@@ -867,10 +936,12 @@ function click(act, i) {
     case 'begin':
       r = campaign(sel, squad);
       sel = first = 0;
+      if (r.items.includes(15) && !meta.found.includes(15)) meta.found.push(15);
       r.modules = meta.mods.slice();
       r.crew[0].helpers = [6, 7];
       r.road = route();
       r.stage = 'prize';
+      r.rerolled = false;
       r.picks = choices(r);
       display();
       break;
@@ -921,12 +992,21 @@ function click(act, i) {
         ) || '<p>还没有完成的探索。</p>',
       );
       break;
+    case 'filter':
+    case 'filterBag':
+      book(act === 'filterBag', undefined, i);
+      break;
     case 'archive':
+      book(false, undefined, 0);
+      break;
     case 'show':
       book(false, i);
       break;
     case 'inspect':
     case 'bag':
+      book(true, i, 0);
+      break;
+    case 'carried':
       book(true, i);
       break;
     case 'help':
@@ -1020,16 +1100,24 @@ function click(act, i) {
       r.chosen = lane;
       if (!['hunt', 'fight', 'boss', 'danger'].includes(k) && !r.seen.includes(k)) r.seen.push(k);
       r.stage = ['camp', 'shop', 'event'].includes(k) ? k : 'prep';
-      if (k === 'shop') r.picks = choices(r);
+      if (k === 'shop') {
+        r.rerolled = false;
+        r.picks = choices(r);
+      }
       display();
       break;
     }
+    case 'reroll':
+      if (redraw(r)) display();
+      else toast('剩余藏品不足以刷新');
+      break;
     case 'take':
     case 'skip':
+      const shopPrice = expeditionBonus(r).price;
       if (act === 'take') collect(i);
       else r.coins += 3;
       if (r.stage === 'shop') {
-        r.coins -= 6;
+        r.coins -= shopPrice;
         r.picks = r.picks.filter((j) => j !== i);
         display();
       } else if (!r.node) {
@@ -1053,7 +1141,7 @@ function click(act, i) {
       } else if (!i) {
         r.life--;
         r.flags++;
-        let n = choices(r)[0];
+        let n = choices(r, 1)[0];
         collect(n);
         if (n !== undefined) toast('获得 ' + relics[n][0]);
       } else if (i === 1) {

@@ -4,11 +4,19 @@
 
 ![以用户提供的赤刃明霄陈素材适配的标题画面](art/title.webp)
 
-## 直接游玩
+## Windows 版
 
-下载仓库 ZIP 并完整解压，用桌面浏览器打开根目录的 `index.html`。保留同级的 `art`、`src` 和 `style.css`。游戏资源均在本地，无需登录或网络请求。若浏览器限制本地文件，使用下方桌面版，或在根目录运行 `python -m http.server 4173 --bind 127.0.0.1`，访问 [本机游戏](http://127.0.0.1:4173)。
+**[下载 v0.2.0 单文件 EXE（Windows x64）](https://github.com/dzcsama/mrfzluck/releases/download/v0.2.0/AbyssalSurvivors-0.2.0-win-x64.exe)**　·　[更新记录与 SHA-256](https://github.com/dzcsama/mrfzluck/releases/tag/v0.2.0)
 
-存档写在当前浏览器或桌面应用的本地存储中。更换文件路径、浏览器或端口可能读不到原来的进度。战斗中暂停退出，继续探索时回到战前整备。
+下载后双击运行，无需安装 Node.js 或另行下载素材。首次启动会临时解压。此为未签名的测试版本，Windows 可能会提示发布者未知。当前已核验 Windows 包内容，尚未在 Windows 真机上启动验证。
+
+游戏离线运行。桌面版进度保存在当前 Windows 用户的 `%APPDATA%\abyssal-survivors` 中，和浏览器试玩存档分开。战斗中暂停退出，继续探索时回到战前整备。
+
+## 树海物质编目
+
+从标题页进入「树海物质编目」可预览 64 件藏品和 12 组共鸣。点选图标查看效果、活化说明及物件手记。探索地图的「藏品」按钮只显示本轮所得。
+
+![树海物质编目与摆渡怀表的效果](docs/catalog.jpg)
 
 ## 第一次出发
 
@@ -25,8 +33,9 @@
 | 切换与极限支援 | 1 / 2 / 3 指定槽位，空格顺序、C 逆序 |
 | 部署精二医疗幻灯 | F |
 | 暂停、查看随行藏品、撤回战前 | Esc 或 Tab |
+| 切换全屏与窗口 | F11（桌面版） |
 
-## 桌面版与测试
+## 构建与测试
 
 推荐 Node.js 24，最低 22.12。安装依赖与首次下载 Electron 运行时需要联网。运行游戏无需 GitHub 凭据。
 
@@ -37,7 +46,8 @@ npm start
 ```
 
 - `npm run dist` 生成当前系统的便携目录。
-- `npm run dist:win` 生成 Windows x64 便携目录。保留整个 `dist/AbyssalSurvivors-win32-x64/`，运行其中的 `AbyssalSurvivors.exe`。
+- `npm run dist:win` 生成单文件 `dist/AbyssalSurvivors-0.2.0-win-x64.exe`。
+- `npm run dist:win:dir` 生成 Windows x64 便携目录。保留整个 `dist/AbyssalSurvivors-win32-x64/`，运行其中的 `AbyssalSurvivors.exe`。
 - 构建产物和依赖不纳入版本控制。
 
 [已开发内容、测试范围、临时方案与待讨论项](./DEVELOPMENT.md)

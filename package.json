@@ -1,6 +1,6 @@
 {
   "name": "abyssal-survivors",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "深渊幸存者 · 黑流树海",
   "main": "desktop.cjs",
@@ -8,13 +8,37 @@
     "start": "electron .",
     "dist": "electron-packager . AbyssalSurvivors --out=dist --overwrite --ignore=^/tests",
     "test": "node --test tests/*.test.cjs",
-    "dist:win": "npm run dist -- --platform=win32 --arch=x64"
+    "dist:win": "electron-builder --win portable --x64 --publish never",
+    "dist:win:dir": "npm run dist -- --platform=win32 --arch=x64"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "electron": "45.8.0",
-    "@electron/packager": "20.3.1"
+    "electron-builder": "26.18.0"
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "build": {
+    "appId": "com.abyssal.survivors",
+    "productName": "AbyssalSurvivors",
+    "artifactName": "AbyssalSurvivors-${version}-win-x64.${ext}",
+    "files": [
+      "desktop.cjs",
+      "src/**",
+      "style.css",
+      "art/**",
+      "index.html"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": "portable",
+      "icon": "art/game.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "requestExecutionLevel": "user"
+    }
   }
 }

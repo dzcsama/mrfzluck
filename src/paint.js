@@ -1,7 +1,20 @@
 'use strict';
 const ctx = document.querySelector('canvas').getContext('2d', { alpha: false });
 const textures = {};
-for (const n of ['ruin', 'enemies', 'unit0', 'unit1', 'unit2', 'face0', 'face1', 'face2', 'relics']) {
+for (const n of [
+  'ruin',
+  'enemies',
+  'unit0',
+  'unit1',
+  'unit2',
+  'face0',
+  'face1',
+  'face2',
+  'relics',
+  'relics1',
+  'relics2',
+  'relics3',
+]) {
   const pic = new Image();
   pic.src = 'art/' + n + '.webp';
   textures[n] = pic;
@@ -64,8 +77,10 @@ function meter(x, y, w, h, v, color) {
   rect(x, y, w * clamp(v, 0, 1), h, color);
 }
 function relic(i, x, y, w) {
-  const a = textures.relics.naturalWidth / 4;
-  if (a) ctx.drawImage(textures.relics, (i % 4) * a, Math.floor(i / 4) * a, a, a, x, y, w, w);
+  const image = textures['relics' + (Math.floor(i / 16) || '')];
+  const a = image.naturalWidth / 4;
+  i %= 16;
+  if (a) ctx.drawImage(image, (i % 4) * a, Math.floor(i / 4) * a, a, a, x, y, w, w);
 }
 function paint(g) {
   const p = g.p,
@@ -192,8 +207,8 @@ function paint(g) {
       text(f.text, f.x + 1, y + 1, 17, '#0d121a', 'center');
       text(f.text, f.x, y, 17, f.c, 'center');
     } else if (f.dir !== undefined) {
-      const a = f.dir - 1.06,
-        b = f.dir + 1.06;
+      const a = f.dir - (g.lit(25) ? Math.PI / 2 : 1.06),
+        b = f.dir + (g.lit(25) ? Math.PI / 2 : 1.06);
       ctx.beginPath();
       ctx.moveTo(f.x, f.y);
       ctx.arc(f.x, f.y, f.r, a, b);
@@ -282,10 +297,15 @@ function hud(g) {
   rect(0, 664, 1320, 78, black);
   text('藏品活化', 24, 693, 16);
   meter(25, 707, 105, 6, g.power / 100, hot);
+  const size = g.r.items.length <= 16 ? 32 : g.r.items.length <= 32 ? 31 : 21;
+  const cols = Math.floor(512 / size);
+  const start = 703 - (Math.ceil(g.r.items.length / cols) * size) / 2;
   g.r.items.forEach((i, j) => {
-    const x = 151 + j * 32;
-    relic(i, x, 683, 31);
-    if (g.lit(i)) rect(x, 715, 30, 3, hot);
+    const x = 151 + (j % cols) * size,
+      y = start + Math.floor(j / cols) * size;
+    rect(x, y, size - 2, size - 2, g.lit(i) ? '#514537' : '#28373d');
+    relic(i, x, y, size - 2);
+    if (g.lit(i)) rect(x, y + size - 3, size - 2, 2, hot);
   });
   text('[Shift]  ' + (g.dashCD ? g.dashCD.toFixed(1) + ' s' : '闪避'), 680, 702);
   text('[Space]  ' + (g.cd ? g.cd.toFixed(1) + ' s' : '切换'), 830, 702);

@@ -22,7 +22,7 @@ class Battle {
       sp: info(o).start,
       cd: 0,
       active: 0,
-      guard: 0,
+      guard: run.items.includes(34) ? 240 : 0,
       shield: 0,
       shieldTime: 0,
       charge: 0,
@@ -47,9 +47,10 @@ class Battle {
     this.waves = [];
     this.items = new Set(run.items);
     this.boost = new Set();
-    this.pool = shuffle(run.items.filter((i) => ![4, 5].includes(i)));
+    this.pool = shuffle(run.items.filter((i) => !permanent.has(i)));
     this.open = [false, true, false];
-    this.power = 0;
+    this.power = run.items.includes(46) ? 55 : 0;
+    this.timers = {};
     this.kills = 0;
     this.loot = 0;
     this.next = 0;
@@ -132,6 +133,7 @@ class Battle {
   atk(h) {
     return (
       actors[h.id].atk *
+      (this.has(57) ? 1.18 : 1) *
       (1 +
         0.09 * this.r.floor +
         (h.elite ? 0.17 : 0) +
@@ -147,16 +149,101 @@ class Battle {
     if (!h || h.hp <= 0 || h.hp >= actors[h.id].max) return;
     const amount = Math.min(
       actors[h.id].max - h.hp,
-      n * (this.has(3) ? 1.2 : 1) * (h.helpers.includes(7) ? 1.08 : 1),
+      n *
+        (this.has(57) ? (this.lit(57) ? 0.9 : 0.7) : 1) *
+        (this.has(3) ? 1.2 : 1) *
+        (h.helpers.includes(7) ? 1.08 : 1),
     );
     h.hp += amount;
     if (n >= 40) this.label(this.p, shortName(h) + ' +' + Math.ceil(amount), '#9effab');
   }
+  // 计时按战斗秒结算。没有有效目标时保留本次触发。
+  ready(id, seconds) {
+    if (!this.has(id) || this.t < (this.timers[id] ?? seconds)) return false;
+    this.timers[id] = this.t + seconds;
+    return true;
+  }
+  relicTick() {
+    const p = this.p,
+      h = this.hero;
+    if (this.ready(35, 8)) {
+      const wounded = this.team.filter((x) => x.hp > 0 && x.hp < actors[x.id].max);
+      wounded.sort((a, b) => a.hp / actors[a.id].max - b.hp / actors[b.id].max);
+      for (const x of wounded.slice(0, this.lit(35) ? 2 : 1)) this.heal(x, actors[x.id].max * 0.06);
+    }
+    if (this.ready(38, 9)) {
+      this.ring(p, 200, '#ffd76a');
+      for (const e of this.near(200)) if (e.kind < 3) e.stop = Math.max(e.stop, 1);
+      if (this.lit(38)) this.bolts = this.bolts.filter((b) => dist(p, b) > 200);
+    }
+    if (this.ready(61, this.fusions.includes(61) ? 4 : 7)) {
+      this.ring(p, 160, '#7de6bc');
+      for (const e of this.near(160)) if (e.kind < (this.lit(61) ? 4 : 3)) e.stop = Math.max(e.stop, 0.8);
+    }
+    if (this.trailEnd && !this.dash) {
+      this.trailEnd = false;
+      if (this.lit(39))
+        for (const e of this.near(150)) if (e.kind < 3) this.place(e, stepPos(p, angle(p, e), 28));
+      this.burst(p, 80, 350, h, '#ffd082', true);
+    }
+    if (!this.mobs.length) return;
+    if (this.ready(16, this.fusions.includes(16) ? 2 : 3)) {
+      const enemies = this.near(),
+        target = enemies[0];
+      if (target) {
+        const a = angle(p, target);
+        this.beam(p, this.lit(16) ? stepPos(p, a, 1400) : target, '#ffeebe', 5);
+        for (const e of enemies) {
+          const theta = angle(p, e) - a;
+          if (
+            e === target ||
+            (this.lit(16) && Math.cos(theta) > 0 && Math.abs(Math.sin(theta)) * dist(p, e) < e.radius + 9)
+          )
+            this.hit(e, 420, h, true);
+        }
+      }
+    }
+    if (this.ready(18, 6)) {
+      const list = this.near();
+      if (this.fusions.includes(20)) list.sort((a, b) => b.hp / b.max - a.hp / a.max);
+      const e = list.at(-1);
+      if (e) {
+        this.beam(p, e, '#ffca72', 6);
+        this.hit(e, this.lit(18) && e.hp < e.max / 2 ? 1700 : 850, h, true);
+      }
+    }
+    if (this.ready(19, 8)) {
+      const radius = this.lit(19) ? 160 : 100,
+        enemies = this.near();
+      let best = this.fusions.includes(19) && enemies.find((e) => e.kind >= 3);
+      if (!best) {
+        let count = 0;
+        for (const e of enemies) {
+          const near = enemies.filter((x) => dist(e, x) < radius + x.radius).length;
+          if (near > count) {
+            count = near;
+            best = e;
+          }
+        }
+      }
+      if (best) this.burst(best, radius, 620, h, '#ffa362', true);
+    }
+  }
+  onRelicActivated(i) {
+    if (i === 34) for (const h of this.team) if (h.hp) h.guard += 180;
+    if (i === 46) for (const h of this.team) if (h.hp) this.gain(h, 4);
+    if (this.has(44))
+      for (const h of this.fusions.includes(44) ? this.team : [this.hero])
+        this.heal(h, actors[h.id].max * (this.lit(44) ? 0.07 : 0.04));
+    if (this.has(45)) this.burst(this.p, this.lit(45) ? 320 : 160, 340, this.hero, '#96deff');
+  }
+
   activate() {
     let n = this.lit(15) ? 2 : 1;
     while (n-- && this.pool.length) {
       const i = this.pool.pop();
       this.boost.add(i);
+      this.onRelicActivated(i);
       this.note('藏品活化  /  ' + relics[i][0] + ' · ' + relics[i][2]);
       this.ring(this.p, 120, '#ffcc63');
     }
@@ -176,6 +263,15 @@ class Battle {
     let dmg = amount * (physical ? 0.94 : 1 - Math.max(0, e.resist - pen) / 100) * (this.rage > 0 ? 1.25 : 1);
     if (this.has(1) && dist(this.p, e) < 120) dmg *= 1.18;
     if (!physical && this.lit(2) && Math.random() < 0.15) dmg *= 2;
+    if (this.has(20) && e.hp < e.max * (this.lit(20) ? 0.5 : 0.3)) dmg *= 1.22;
+    if (this.has(21) && dist(e, this.p) > 240) dmg *= this.lit(21) ? 1.3 : 1.16;
+    if (this.has(22) && e.kind >= 3) dmg *= 1.14;
+    if (this.has(23) && physical) dmg *= this.lit(23) ? 1.4 : 1.22;
+    if (this.has(24) && e.hp > e.max * (this.lit(24) ? 0.5 : 0.75)) dmg *= 1.25;
+    if (this.has(31) && (e.stop > 0 || e.mute > 0)) dmg *= this.lit(31) ? 1.42 : 1.24;
+    if (this.has(56)) dmg *= this.lit(56) ? 1.4 : 1.28;
+    if (this.has(58)) dmg *= e.kind >= 3 ? 1.35 : this.lit(58) ? 1 : 0.88;
+    if (this.has(59) && dist(e, this.p) < 120) dmg *= 1.28;
     e.hp -= dmg;
     e.flash = 0.09;
     if (this.fx.length < 95)
@@ -186,6 +282,12 @@ class Battle {
       );
     if (e.hp > 0) return;
     this.kills++;
+    if (this.has(32) && this.kills % 12 === 0)
+      this.heal(this.hero, actors[this.hero.id].max * (this.lit(32) ? 0.09 : 0.05));
+    if (e.kind === 3 && this.has(47)) {
+      for (const x of this.team) this.heal(x, actors[x.id].max * 0.08);
+      if (this.lit(47)) this.energize(50);
+    }
     this.energize(e.kind >= 3 ? 48 : 9);
     if (e.kind === 3) this.elites++;
     if (this.lit(1) && dist(this.p, e) < 120) this.heal(this.hero, 12);
@@ -260,7 +362,15 @@ class Battle {
     if (this.pending && h.id !== 2) return;
     if (!support && (this.cd > 0 || this.chain)) return;
     this.chain = null;
-    this.cd = 1;
+    this.cd = this.has(42) ? (this.lit(42) ? 0.6 : 0.8) : 1;
+    if (this.has(40) && this.t >= (this.timers[40] || 0)) {
+      h.guard = Math.min(600, h.guard + (this.lit(40) ? 170 : 90));
+      this.timers[40] = this.t + (this.fusions.includes(40) ? 4 : 6);
+    }
+    if (this.has(41) && this.t >= (this.timers[41] || 0)) {
+      this.heal(old, actors[old.id].max * (this.lit(41) ? 0.1 : 0.06));
+      this.timers[41] = this.t + (this.fusions.includes(40) ? 4 : 10);
+    }
     this.index = i;
     this.weak = 0;
     this.evade = 0;
@@ -294,6 +404,8 @@ class Battle {
       this.gain(h, 4);
       this.weak = 2;
     }
+    if (this.has(43))
+      for (const e of this.near(200)) if (e.kind < 4) e.stop = Math.max(e.stop, this.lit(43) ? 2 : 1);
     if (this.has(14)) this.rage = 5;
     if (this.lit(14)) this.burst(this.p, 200, 800, h, '#ffeac0');
     this.note('极限支援  /  ' + ['迎击', '消磁', '致命救援'][h.id]);
@@ -325,6 +437,10 @@ class Battle {
     let v = magic
       ? n * Math.max(0.1, 1 - res / 100) * (trap && inField ? 0.7 : 1)
       : Math.max(n * 0.18, n - a.armor);
+    if (this.has(33) && !magic) v *= this.lit(33) ? 0.78 : 0.88;
+    if (this.lit(22) && heavy) v *= 0.8;
+    if (this.fusions.includes(34) && magic && h.guard > 0) v *= 0.8;
+    if (this.has(56)) v *= 1.2;
     if (magic) {
       let used = Math.min(v, h.shield);
       v -= used;
@@ -343,6 +459,14 @@ class Battle {
   applyDamage(v) {
     const h = this.hero;
     h.hp = Math.max(0, h.hp - v);
+    if (h.hp > 0) {
+      if (this.has(63) && !this.seedUsed && h.hp < actors[h.id].max * 0.3) {
+        this.seedUsed = true;
+        this.heal(h, actors[h.id].max * 0.18);
+        if (this.lit(63)) h.guard += 220;
+      }
+      if (this.has(29)) this.burst(this.p, this.lit(29) ? 160 : 100, 260, h, '#fff2be', true);
+    }
     h.calm = 0;
     this.inv = 0.38;
     this.shake = 0.18;
@@ -371,6 +495,16 @@ class Battle {
   }
   dodge() {
     if (this.dashCD > 0 || this.pending || this.chain) return;
+    if (this.has(17))
+      this.areas.push({
+        ...point(this.p),
+        kind: 'spikes',
+        r: this.lit(17) ? 120 : 80,
+        time: 3,
+        tick: 0,
+        h: this.hero,
+      });
+    if (this.has(39)) this.trailEnd = true;
     this.dash = 0.18;
     this.dashDir = this.moveAngle() ?? this.dir;
     this.inv = 0.34;
@@ -378,6 +512,15 @@ class Battle {
     if (this.warning(0) || this.warning(1)) {
       this.weak = 2;
       if (!this.hero.id && this.totems[0]) this.gain(this.hero, 1);
+      if (this.has(37)) this.energize(20);
+      if (this.lit(37)) this.gain(this.hero, 2);
+      const target = this.near()[0];
+      if (this.has(30) && target) {
+        this.beam(stepPos(target, -Math.PI / 2, 180), target, '#bfebff', 6);
+        const zap = this.fusions.includes(30) ? 1080 : 540;
+        if (this.lit(30)) this.burst(target, 80, zap, this.hero, '#78eaff');
+        else this.hit(target, zap);
+      }
       this.note('完美闪避');
       this.hold = 0.2;
       if (this.hero.helpers.includes(3)) {
@@ -407,6 +550,10 @@ class Battle {
     h.sp = 0;
     h.active = s.duration;
     h.extra = 0;
+    if (this.has(28)) {
+      this.burst(this.p, 120, 400, h, '#ffc96e', true);
+      if (this.lit(28)) h.guard = Math.min(600, h.guard + 140);
+    }
     this.note(s.name);
     this.ring(this.p, 110, actors[h.id].color);
     if (h.id === 0 && i === 1)
@@ -467,7 +614,7 @@ class Battle {
     if (h.cd > 0) return;
     const wide = h.active && h.skill === 2,
       fast = h.active && h.skill === 0;
-    const r = wide ? 180 : fast && h.mp >= 2 ? 125 : 104,
+    const r = (wide ? 180 : fast && h.mp >= 2 ? 125 : 104) + (this.has(25) ? 24 : 0),
       targets = this.near(r);
     if (!targets.length) return;
     h.cd = 0.75 / (fast ? 1.25 : 1);
@@ -475,7 +622,7 @@ class Battle {
     this.fx.push({ ...point(p), dir: this.dir, r, d: 0.26, life: 0.26, c: wide ? '#fff7ac' : '#ff6c55' });
     let landed = false;
     for (const e of targets
-      .filter((e) => Math.cos(angle(p, e) - this.dir) >= 0.5)
+      .filter((e) => Math.cos(angle(p, e) - this.dir) >= (this.lit(25) ? 0 : 0.5))
       .slice(0, wide ? (h.mp >= 2 ? 8 : 6) : Infinity)) {
       landed = true;
       const dot = Math.cos(angle(e, p) - e.face);
@@ -548,7 +695,7 @@ class Battle {
       d.y = o.y - 28;
       d.cd -= dt;
       if (!e || d.cd > 0 || e.hp <= 0) continue;
-      d.cd = 0.63 / speed;
+      d.cd = (0.63 / speed) * (front && this.has(26) ? (this.lit(26) ? 0.76 : 0.88) : 1);
       this.beam(d, e, '#8cf2ff', 2);
       this.hit(e, power * Math.min(0.9, 0.3 + d.n * 0.15), h);
       d.n += !s && enh ? 2 : 1;
@@ -584,14 +731,18 @@ class Battle {
       for (const x of hurt.slice(0, buff ? 2 : 1)) {
         this.heal(
           x,
-          power * (buff ? 1.7 : 1) * (front ? 1 : 0.5) * (buff && h.mp >= 2 && ratio(x) < 0.3 ? 1.4 : 1),
+          power *
+            (this.has(27) && ratio(x) < (this.lit(27) ? 0.8 : 0.5) ? 1.3 : 1) *
+            (buff ? 1.7 : 1) *
+            (front ? 1 : 0.5) *
+            (buff && h.mp >= 2 && ratio(x) < 0.3 ? 1.4 : 1),
         );
         if (this.fusions.includes(10))
           this.heal(
             hurt.find((z) => z !== this.hero),
             power * 0.25 * (front ? 1 : 0.5),
           );
-        if (this.has(10)) x.guard = Math.min(300, x.guard + (this.lit(10) ? 80 : 40));
+        if (this.has(10)) x.guard = Math.max(x.guard, Math.min(300, x.guard + (this.lit(10) ? 80 : 40)));
       }
       h.cd = buff ? 1.5 : 2.4;
       this.ring(this.p, 74, '#95ffc3');
@@ -752,6 +903,11 @@ class Battle {
       z.time -= dt;
       z.tick = (z.tick || 0) - dt;
       if (z.tick > 0) continue;
+      if (z.kind === 'spikes') {
+        for (const e of this.near(z.r, z)) if (this.lit(17) && e.kind !== 4) e.stop = Math.max(e.stop, 0.22);
+        this.burst(z, z.r, 135, z.h, '#ecd396', true);
+        z.tick = 0.55;
+      }
       if (z.kind === 'fire') {
         this.burst(z, z.r, this.atk(z.h) * 0.64 * z.boost, z.h, '#ed762c');
         z.tick = 0.6;
@@ -763,7 +919,7 @@ class Battle {
       }
       if (z.kind === 'trap') {
         this.hurt(125, true, false, true);
-        this.hero.slow = 0.75;
+        if (!this.lit(36)) this.hero.slow = 0.75;
         z.tick = 1;
       }
     }
@@ -790,8 +946,9 @@ class Battle {
     for (const b of this.boxes)
       if (!b.found && dist(this.p, b) < 54) {
         b.found = true;
-        this.loot += 4;
-        this.note('补给箱  /  古币 +4 · 全队恢复 20%');
+        const coins = this.has(50) ? 9 : 4;
+        this.loot += coins;
+        this.note('补给箱  /  古币 +' + coins + ' · 全队恢复 20%');
         for (const x of this.team) this.heal(x, actors[x.id].max * 0.2);
       }
   }
@@ -831,11 +988,25 @@ class Battle {
     const dir = this.dash ? this.dashDir : this.moveAngle();
     this.moving = dir !== null;
     if (this.moving && !this.chain) {
-      const speed = this.dash ? 800 : actors[h.id].speed * M * (this.has(12) ? 1.1 : 1) * (h.slow ? 0.65 : 1);
+      const speed = this.dash
+        ? this.has(36)
+          ? 1000
+          : 800
+        : actors[h.id].speed *
+          M *
+          (this.has(59) && !this.lit(59) ? 0.92 : 1) *
+          (this.has(12) ? 1.1 : 1) *
+          (h.slow ? 0.65 : 1);
       this.place(p, stepPos(p, dir, dt * speed));
       this.dir = dir;
     }
-    this.open[Math.floor(p.x / W)] = true;
+    const room = Math.floor(p.x / W);
+    if (!this.open[room] && this.has(60)) {
+      this.activate();
+      if (this.lit(60)) for (const x of this.team) this.heal(x, actors[x.id].max * 0.06);
+    }
+    this.open[room] = true;
+    this.relicTick();
     if (!this.live(1)) this.drones = [];
     for (const x of this.team) this.updateMember(x, dt);
     if (!this.knife && this.has(8)) {
