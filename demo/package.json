@@ -1,6 +1,6 @@
 {
   "name": "blackflow-blade",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "深渊幸存者 · 黑流树海",
   "main": "desktop.cjs",

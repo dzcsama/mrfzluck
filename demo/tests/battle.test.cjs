@@ -178,3 +178,47 @@ Math.random=sample
 assert.ok(stamps>100)
 `,
 );
+check(
+  "连斩从上一刀的收势接续，水平挥剑不穿地",
+  `
+for (let k=0;k<3;k++){
+ const {duration,contact}=cuts[k];
+ if(k<2){
+ const end=poseAt(k,duration-contact),begin=poseAt(k+1,-cuts[k+1].contact);
+ end.slice(1).forEach((v,j)=>assert.ok(Math.abs(v-begin[j+1])<.001))
+ }
+ for(let i=0;i<=120;i++){
+ const q=armPose(k,duration*i/120-contact,Math.PI);
+ assert.ok(Number.isFinite(q.tipX)&&q.tipY<=0)
+ }
+}`,
+);
+check(
+  "击退分帧完成，上挑只挑起轻型敌人，首领后仰更小",
+  `
+mobs=[];spawn(0);spawn(4);p.cut=1;
+for (const e of mobs){
+ Object.assign(e,{enter:0,x:1200,y:660});
+ hit(e,41,0,17);
+ assert.equal(e.x,1200);
+ resolveImpulse(e,.016);
+ assert.ok(e.x>1200&&e.x<1200+17/(e.k+1));
+ e.hit=e.hitSpan*.6;
+}
+const light=reaction(mobs[0]), bossHit=reaction(mobs[1]);
+assert.ok(light.lift>0&&bossHit.lift===0&&light.lean>bossHit.lean);
+for(const e of mobs){
+ e.hit=0;resolveImpulse(e,.016);resolveImpulse(e,.016);
+ assert.ok(Math.abs(e.x-1200-17/(e.k+1))<.001);
+ assert.equal(reaction(e).lean,0)
+}`,
+);
+check(
+  "重斩分别向两侧击退扇区内目标",
+  `
+mobs=[];spawn(3);spawn(3);p.cut=2;
+mobs.forEach((e,i)=>Object.assign(e,{enter:0,x:p.x+90,y:p.y+(i?32:-32)}));
+slash(0,160,80,1,gold);
+assert.ok(mobs[0].knockY<0&&mobs[1].knockY>0);
+`,
+);

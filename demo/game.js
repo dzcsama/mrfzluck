@@ -38,20 +38,18 @@ let mode = "load",
   win,
   flash,
   warning;
-// The extended sword is visible at frames 9, 7 and 8 of the three supplied sheets.
+// Contact is the zero point of each rig curve, shared by damage, audio and the blade trail.
 const cuts = [
   {
     duration: 0.56,
     contact: 0.19,
-    frame: 9,
     reach: 164,
     damage: 41,
-    stop: 0.032,
+    stop: 0.038,
   },
   {
     duration: 0.49,
     contact: 0.145,
-    frame: 7,
     reach: 172,
     damage: 44,
     stop: 0.023,
@@ -59,10 +57,9 @@ const cuts = [
   {
     duration: 0.77,
     contact: 0.26,
-    frame: 8,
     reach: 198,
     damage: 82,
-    stop: 0.062,
+    stop: 0.074,
   },
 ];
 function nearest(o, range) {
@@ -124,7 +121,6 @@ function start() {
     qcd: 0,
     rush: 0,
     recoil: 0,
-    step: 0,
     streak: 0,
     until: 0,
     counter: false,
@@ -222,7 +218,6 @@ function input(key) {
   if (key === "Space" && !p.cd && !p.cast && !p.rush) {
     p.pending = false;
     p.atk = 0;
-    p.step = 0;
     let [x, y] = axes();
     p.dir = x || y ? Math.atan2(y, x) : p.a;
     p.cd = 1.25;
@@ -246,7 +241,6 @@ function input(key) {
     p.pulses = 0;
     p.pending = false;
     p.atk = 0;
-    p.step = 0;
     p.aim = mouse
       ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
       : angle(p, nearest(p, 600) || { x: p.x + cos(p.a), y: p.y + sin(p.a) });
@@ -390,9 +384,21 @@ function label(o, str, col = white) {
 }
 function hit(e, n, a, push = 12, water = false) {
   if (e.hp <= 0 || e.enter > 0) return;
+  e.previousHp = Math.max(e.hp, e.previousHp || 0);
   e.hp -= n;
-  e.hit = 0.15;
+  const heavy = n >= 70;
+  const weight = [1, 0.84, 0.92, 0.48, 0.29][e.k];
+  const force = weight * (heavy ? 1.36 : n < 38 ? 0.72 : 1);
   e.impact = a;
+  e.hitSpan = heavy ? 0.32 : 0.235;
+  e.hit = e.hitSpan;
+  e.force = force;
+  e.lift = !water && !p.cast && !p.rush && p.cut === 1 && e.k < 3;
+  e.knockX = (e.knockX || 0) + (cos(a) * push) / (e.k + 1);
+  e.knockY = (e.knockY || 0) + (sin(a) * push) / (e.k + 1);
+  e.hitFace = e.x < p.x ? 1 : -1;
+  e.hitTone = water ? ice : heavy ? gold : "#ffe2c1";
+  e.hitStyle = p.rush ? p.strikes % 2 : p.cut;
   if (!water) {
     p.streak = clock < p.until ? p.streak + 1 : 1;
     p.until = clock + 1.72;
@@ -403,13 +409,16 @@ function hit(e, n, a, push = 12, water = false) {
       y: e.y - size[e.k] * 0.43,
     });
   }
-  move(e, (cos(a) * push) / (e.k + 1), (sin(a) * push) / (e.k + 1));
+
   sparks(e, water ? ice : gold, 7);
   label(e, n, water ? ice : n >= 70 ? gold : white);
   if (!water && !p.cast) p.sp = Math.min(100, p.sp + 7);
   if (e.hp <= 0) {
     kills++;
-    effect("defeat", e, 0.31, {
+    effect("defeat", e, water ? 0.3 : heavy ? 0.46 : 0.36, {
+      force,
+      lift: e.lift,
+      water,
       k: e.k,
       face: e.x < p.x ? 1 : -1,
       a,
@@ -461,8 +470,8 @@ function slash(a, r, power, span, col) {
     r,
     span,
     col,
-    y: p.y - 38,
-    reverse: p.cut === 1,
+    y: p.y - 43,
+    reverse: (p.cut === 1) !== (p.face === 1),
     tilt: [-0.16, 0.52, -0.6][p.cut],
   });
   sound(440 + (combo % 3) * 80, 46, 0.18, 0.065, "triangle");
@@ -474,12 +483,15 @@ function slash(a, r, power, span, col) {
       dist(p, e) < r + size[e.k] * 0.24 &&
       cos(angle(p, e) - a) > Math.cos(span)
     ) {
-      hit(e, power, a, combo % 3 === 0 ? 44 : 17);
+      const delta = angle(p, e) - a;
+      const direction = a + 0.78 * Math.atan2(sin(delta), cos(delta));
+      hit(e, power, direction, p.cut === 2 ? 47 : 17);
       landed = true;
     }
   if (landed) {
     freeze = cuts[p.cut].stop;
     steel(power > 60);
+    if (power > 60) sound(89, 26, 0.28, 0.16, "triangle");
     shake = power > 60 ? 6 : 2.2;
     sound(180, 32, 0.17, 0.1);
     sound(1930, 580, 0.08, 0.024, "square");
@@ -500,6 +512,7 @@ function attack(dt) {
       const j = p.strikes++,
         a = angle(p, t),
         dir = a + (j % 2 ? -0.74 : 0.74);
+      p.a = a;
       p.face = cos(a) > 0 ? -1 : 1;
       if (j === 0 || j === 2)
         effect("thread", p, 0.21, { a, d: dist(p, t), y: p.y - 38, col: gold });
@@ -571,7 +584,6 @@ function attack(dt) {
       p.a = angle(p, target);
       p.face = cos(p.a) > 0 ? -1 : 1;
       p.cut = 2;
-      p.step = 18;
       p.atk = 0.51;
       p.pending = false;
       slash(p.a, 300, 72, 1.72, ice);
@@ -607,7 +619,6 @@ function attack(dt) {
   if (p.pending && p.atk <= cut.duration - cut.contact) {
     p.pending = false;
     p.guard = 0.8;
-    p.step = p.cut === 2 ? 22 : 11;
     slash(
       p.a,
       cut.reach,
@@ -727,6 +738,9 @@ function update(dt) {
   }
   for (let e of mobs) {
     if (e.hp <= 0) continue;
+    resolveImpulse(e, dt);
+    if (e.previousHp && e.hit < 0.12)
+      e.previousHp = Math.max(e.hp, e.previousHp - dt * life[e.k] * 2.2);
     e.hit -= dt;
     e.enter -= dt;
     if (e.enter > 0) continue;
@@ -740,6 +754,8 @@ function update(dt) {
       const push = Math.min(gap - d, dt * 214);
       move(e, -cos(a) * push, -sin(a) * push);
     }
+    if (e.k < 3 && e.hit > e.hitSpan * 0.65 && e.force > 1 && e.wind <= 0)
+      continue;
     if (e.wind > 0) {
       e.wind -= dt;
       if (e.wind <= 0) {
@@ -775,7 +791,10 @@ function update(dt) {
         e.zone = { x: p.x, y: p.y };
         e.radius = k === 4 ? 151 : k === 3 ? 109 : 68;
       }
-    } else if (d > (ranged ? 245 : gap)) {
+    } else if (
+      d > (ranged ? 245 : gap) &&
+      !(e.hit > 0 && e.k < 3 && e.hit > e.hitSpan * 0.56)
+    ) {
       let v = speed[k] * dt * (e.hit > 0 ? 0.2 : 1);
       for (let cx of [621, 1800]) {
         let bx = (e.x - cx) / 439,
@@ -881,6 +900,323 @@ function frame(key, index, face, x, y, s = 146) {
   );
   c.restore();
 }
+// Frame 9 contains an extended pose with clear silhouettes. Coordinates
+// in this rig are twice the original 256-pixel cell for subpixel pivots.
+let actorRig;
+function makeActorRig() {
+  const shapes = {
+    hair: [
+      283, 137, 312, 91, 433, 98, 442, 239, 373, 232, 360, 214, 323, 190, 305,
+      168, 299, 148,
+    ],
+    head: [
+      203, 102, 285, 91, 280, 137, 304, 152, 315, 180, 292, 211, 281, 218, 259,
+      217, 216, 222,
+    ],
+    coat: [
+      285, 269, 320, 263, 351, 273, 420, 268, 416, 374, 359, 365, 325, 326, 285,
+      292,
+    ],
+    chest: [
+      262, 214, 278, 207, 307, 231, 302, 246, 313, 273, 279, 284, 266, 269, 272,
+      249, 262, 235,
+    ],
+    rearArm: [294, 213, 348, 209, 377, 260, 357, 271, 326, 245, 298, 234],
+    upper: [262, 217, 270, 225, 253, 249, 237, 246, 249, 229],
+    sleeve: [199, 237, 224, 232, 252, 243, 248, 264, 207, 266, 201, 254],
+    fist: [190, 238, 203, 238, 209, 249, 202, 260, 190, 255],
+    frontThigh: [272, 273, 286, 278, 269, 310, 251, 336, 239, 331, 244, 306],
+    frontBoot: [239, 324, 258, 327, 245, 394, 209, 394, 223, 373],
+    backThigh: [285, 279, 303, 278, 329, 329, 312, 340, 290, 313],
+    backBoot: [311, 332, 326, 324, 374, 383, 356, 394, 333, 369],
+  };
+  const rig = {};
+  for (const [key, v] of Object.entries(shapes)) {
+    const X = v.filter((_, i) => i % 2 === 0),
+      Y = v.filter((_, i) => i % 2);
+    const x = Math.min(...X),
+      y = Math.min(...Y),
+      o = document.createElement("canvas");
+    o.width = Math.max(...X) - x;
+    o.height = Math.max(...Y) - y;
+    const g = o.getContext("2d");
+    g.translate(-x, -y);
+    g.beginPath();
+    for (let i = 0; i < v.length; i += 2) g.lineTo(v[i], v[i + 1]);
+    g.closePath();
+    g.clip();
+    g.drawImage(I.cut0, 768, 256, 256, 256, 0, 0, 512, 512);
+    rig[key] = { o, x, y };
+  }
+  return rig;
+}
+const rad = Math.PI / 180;
+// Time relative to contact, hips, compression, torso tilt, upper arm,
+// forearm, blade, lead foot, trailing foot, lift and fabric follow-through.
+const guardPose = [0, 0, 0, -4, -73, 23, 43, -53, 56, 0, 0];
+const lowGuard = [-9, 10, -7, -64, -9, -38, -72, 49, 0, 5];
+const highGuard = [0, 2, 5, -28, 52, 81, -60, 52, 0, -5];
+const forms = [
+  [
+    [-0.19, ...guardPose.slice(1)],
+    [-0.104, 12, 9, 8, -82, 52, 83, -61, 58, 12, 8],
+    [-0.059, 2, 5, 0, -52, 54, 95, -83, 58, 16, 4],
+    [0, -29, 17, -21, -14, 6, 1, -108, 55, 0, -21],
+    [0.077, -36, 22, -26, -36, -13, -49, -108, 50, 0, -31],
+    [0.17, -27, 19, -14, -62, -22, -60, -102, 45, 0, -8],
+    [0.29, -13, 13, -6, -66, -11, -44, -79, 50, 5, 7],
+    [0.37, ...lowGuard],
+  ],
+  [
+    [-0.145, ...lowGuard],
+    [-0.071, 5, 17, -6, -93, -19, -63, -60, 54, 0, -7],
+    [-0.039, -9, 18, -15, -65, -16, -55, -67, 55, 8, 6],
+    [0, -23, 10, -14, -22, 2, -2, -83, 55, 0, 16],
+    [0.062, -26, -6, -6, 11, 33, 66, -83, 40, 0, 25],
+    [0.128, -20, -8, 1, 19, 50, 96, -82, 37, 0, 9],
+    [0.235, -7, 0, 3, -22, 52, 84, -69, 48, 3, -9],
+    [0.345, ...highGuard],
+  ],
+  [
+    [-0.26, ...highGuard],
+    [-0.157, 16, 19, 12, -15, 60, 104, -50, 65, 0, 12],
+    [-0.083, 9, -10, 7, 43, 84, 132, -79, 65, 26, 16],
+    [-0.046, -7, -4, -8, 32, 59, 99, -107, 64, 19, 2],
+    [0, -43, 24, -29, -11, 9, 2, -131, 55, 0, -32],
+    [0.085, -49, 34, -34, -47, -14, -62, -131, 48, 0, -38],
+    [0.196, -40, 32, -24, -65, -27, -78, -128, 41, 0, -9],
+    [0.32, -21, 18, -5, -93, -31, -48, -95, 40, 8, 13],
+    [0.51, ...guardPose.slice(1)],
+  ],
+];
+function poseAt(k, t) {
+  const keys = forms[k];
+  let i = 1;
+  while (i < keys.length - 1 && keys[i][0] < t) i++;
+  const a = keys[i - 1],
+    b = keys[i],
+    prev = keys[Math.max(0, i - 2)],
+    next = keys[Math.min(keys.length - 1, i + 1)];
+  const u = clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+  return a.map((start, j) => {
+    const delta = b[j] - start;
+    // Monotonic curves stop at the extremes, retaining speed through impact.
+    const m = (a, b) => (a * b <= 0 ? 0 : (2 * a * b) / (a + b));
+    return (
+      start +
+      delta * u * u * (3 - 2 * u) +
+      u *
+        (1 - u) *
+        ((1 - u) * m(start - prev[j], delta) - u * m(delta, next[j] - b[j]))
+    );
+  });
+}
+function armPose(k, t, aim) {
+  const [, x, d, lean, upper, lower, blade, front, rear, lift, sway] = poseAt(
+    k,
+    t,
+  );
+  const weight = Math.max(0, 1 - Math.abs(t / 0.144) ** 2) ** 2;
+  const tilt = Math.atan2(-sin(aim), Math.abs(cos(aim))) * weight;
+  const waist = -122 + d * 0.82,
+    angle = lean * rad;
+  const shoulderX = x + sin(angle) * 45 - 19,
+    shoulderY = waist - 45 * cos(angle);
+  const a = upper * rad + tilt * 0.52,
+    b = lower * rad + tilt * 0.81;
+  const elbowX = shoulderX - 36 * cos(a),
+    elbowY = shoulderY - 36 * sin(a);
+  const handX = elbowX - 48 * cos(b),
+    handY = elbowY - 48 * sin(b);
+  const swordAngle = blade * rad + tilt;
+  // A downward cut is foreshortened in the field camera. Keep its point above the floor except when striking towards the viewer.
+  const length = clamp(
+    (-handY - 4 + Math.max(0, sin(aim)) * weight * 125) /
+      Math.max(0.05, -sin(swordAngle)),
+    42,
+    192,
+  );
+  return {
+    x,
+    waist,
+    angle,
+    front,
+    rear,
+    lift,
+    sway,
+    shoulderX,
+    shoulderY,
+    elbowX,
+    elbowY,
+    handX,
+    handY,
+    blade: swordAngle,
+    length,
+    tipX: handX - length * cos(swordAngle),
+    tipY: handY - length * sin(swordAngle),
+  };
+}
+function articulatedStrike(k, t, face, aim, x, y, walking) {
+  actorRig ??= makeActorRig();
+  const q = armPose(k, t, aim);
+  c.save();
+  c.translate(x, y);
+  c.scale(face * 0.3, 0.3);
+  c.shadowBlur = 0;
+  const part = (name, ox, oy, x, y, a = 0, sx = 1, sy = 1) => {
+    const piece = actorRig[name];
+    c.save();
+    c.translate(x, y);
+    c.rotate(a);
+    c.scale(sx, sy);
+    c.drawImage(piece.o, piece.x - ox, piece.y - oy);
+    c.restore();
+  };
+  function segment(name, x0, y0, x1, y1, a, b, d, e, base, width) {
+    const theta = Math.atan2(y1 - y0, x1 - x0) - Math.atan2(e - b, d - a);
+    const stretch = Math.hypot(x1 - x0, y1 - y0) / Math.hypot(d - a, e - b);
+    c.save();
+    c.lineCap = "round";
+    line(x0, y0, x1, y1, base, width);
+    c.restore();
+    part(name, a, b, x0, y0, theta, 1.08, clamp(stretch, 0.86, 1.38));
+  }
+  function leg(front) {
+    const cycle = walking ? sin(p.walk * 15) * (front ? 1 : -1) : 0;
+    const hx = q.x + (front ? -10 : 10),
+      hy = q.waist + 9;
+    const fx = (front ? q.front : q.rear) + cycle * 22,
+      fy = (front ? -8 - q.lift : -12) - Math.max(0, cycle) * 20;
+    const len = Math.hypot(fx - hx, fy - hy);
+    const bend = Math.sqrt(Math.max(22, 60 ** 2 - (len * len) / 4));
+    const kx = (hx + fx) * 0.5 - (bend * (fy - hy)) / len,
+      ky = (hy + fy) * 0.5 + (bend * (fx - hx)) / len;
+    if (front) {
+      segment("frontThigh", hx, hy, kx, ky, 277, 280, 248, 329, "#eac1af", 15);
+      segment("frontBoot", kx, ky, fx, fy, 248, 329, 232, 382, "#30283e", 14);
+    } else {
+      segment("backThigh", hx, hy, kx, ky, 295, 287, 319, 332, "#b88f90", 15);
+      segment("backBoot", kx, ky, fx, fy, 319, 332, 354, 376, "#292339", 14);
+    }
+  }
+  const { handX, handY, blade } = q;
+  function sword() {
+    c.save();
+    c.translate(handX, handY);
+    c.rotate(blade);
+    c.scale(q.length / 195, 1);
+    line(-17, 0, 28, 0, "#20192c", 9);
+    line(-17, 0, 26, 0, gold, 2);
+    c.beginPath();
+    c.moveTo(-13, -10);
+    c.lineTo(-161, -6);
+    c.lineTo(-195, 1);
+    c.lineTo(-155, 8);
+    c.lineTo(-13, 11);
+    c.closePath();
+    c.fillStyle = gradient(
+      0,
+      -10,
+      0,
+      10,
+      "#471326",
+      "#ac1431",
+      "#ff4530",
+      "#ffe2a3",
+    );
+    c.fill();
+    c.strokeStyle = "#381a2e";
+    c.lineWidth = 2;
+    c.stroke();
+    line(-16, 7, -172, 3, "#fff1c6", 2.9);
+    line(-13, -16, -13, 16, "#322339", 9);
+    line(-15, -14, -15, 14, gold, 2.5);
+    c.restore();
+  }
+  const behind = q.blade > 1.08 || q.blade < -1.8;
+  if (t > -0.085 && t < 0.145) {
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    let next = q;
+    for (let i = 1; i <= 10; i++) {
+      const v = armPose(k, t - i * 0.005, aim);
+      const strength = clamp(
+        Math.hypot(next.tipX - v.tipX, next.tipY - v.tipY) / 23,
+        0,
+        1,
+      );
+      c.globalAlpha = (1 - i / 11) * strength * 0.72;
+      c.beginPath();
+      for (let j of [next, v]) c.lineTo(j.tipX, j.tipY);
+      for (let j of [v, next])
+        c.lineTo(
+          j.handX * 0.75 + j.tipX * 0.25,
+          j.handY * 0.75 + j.tipY * 0.25,
+        );
+      c.fillStyle = gradient(
+        next.handX,
+        next.handY,
+        next.tipX,
+        next.tipY,
+        "#ff2c0a00",
+        "#ff36240f",
+        "#ff553d48",
+        "#ffb463a0",
+      );
+      c.fill();
+      line(next.tipX, next.tipY, v.tipX, v.tipY, "#ffce83", 3);
+      glow(v.tipX, v.tipY, 36, 23, "#ff6126", 0.51);
+      next = v;
+    }
+    c.restore();
+  }
+  if (behind) sword();
+  leg(false);
+  part("coat", 294, 278, q.x + 4, q.waist + 6, q.sway * rad * 0.73, 1.04, 1.04);
+  leg(true);
+  c.save();
+  c.translate(q.x, q.waist);
+  c.rotate(q.angle);
+  part("rearArm", 298, 226, 13, -42, rad * (q.sway * 0.76 + 19));
+  ellipse(0, 0, 23, 18, "#292137");
+  part("chest", 287, 268, 0, 0, 0, 1.12, 1.12);
+  line(-9, -49, -11, -62, "#edc1ad", 13);
+  c.translate(-12, -57);
+  c.rotate(-q.angle * 0.52);
+  part("hair", 296, 149, 20, -65, rad * q.sway, 1.03, 1.03);
+  part("head", 271, 212, 0, 1, 0, 1.04, 1.04);
+  c.restore();
+  segment(
+    "upper",
+    q.shoulderX,
+    q.shoulderY,
+    q.elbowX,
+    q.elbowY,
+    261,
+    224,
+    243,
+    247,
+    "#f1cdb3",
+    16,
+  );
+  segment(
+    "sleeve",
+    q.elbowX,
+    q.elbowY,
+    handX,
+    handY,
+    245,
+    251,
+    203,
+    250,
+    "#30253b",
+    20,
+  );
+  if (!behind) sword();
+  part("fist", 199, 249, handX, handY, blade, 1.19, 1.19);
+  c.restore();
+}
+
 function hero() {
   let { x, y, walk, face, atk, cast, dash } = p;
   c.save();
@@ -890,23 +1226,22 @@ function hero() {
     c.globalAlpha = 0.74 + 0.24 * cos(clock * 49);
   if (p.recoil)
     c.translate(face * 7 * sin(p.recoil * 13), -3 * sin(p.recoil * 13));
-  if (p.rush)
-    frame(
-      "cut" + (p.strikes % 3),
-      Math.min(17, Math.floor(((0.68 - p.rush) % 0.128) * 133)),
-      face,
-      x,
-      y,
+  if (p.rush || cast) {
+    // Alternate downward and upward strokes, with the last pulse landing a heavy chop.
+    const rush = p.rush > 0,
+      elapsed = rush ? 0.68 - p.rush : 0.95 - cast;
+    const interval = rush ? 0.128 : 0.146,
+      bias = rush ? 0 : 0.08;
+    const index = clamp(
+      Math.floor((elapsed - bias + interval * 0.47) / interval),
+      0,
+      rush ? 4 : 5,
     );
-  else if (cast)
-    frame(
-      "cut" + (p.pulses % 3),
-      Math.floor((0.95 - cast) * 114) % 18,
-      face,
-      x,
-      y,
-    );
-  else if (dash)
+    const k = index === (rush ? 4 : 5) ? 2 : rush ? index % 2 : 1 - (index % 2);
+    const rel = elapsed - bias - index * interval;
+    const phase = rel < 0 ? rel * (k === 2 ? 1.35 : 1) : rel * 1.14;
+    articulatedStrike(k, phase, face, rush ? p.a : p.aim, x, y, walk);
+  } else if (dash)
     frame(
       "step1",
       Math.floor((0.17 - p.dash) * 65),
@@ -914,22 +1249,25 @@ function hero() {
       x,
       y,
     );
-  else if (atk && (!walk || atk > 0.135)) {
-    const { duration, contact, frame: hitFrame } = cuts[p.cut],
-      time = duration - atk,
-      progress = clamp((time - contact) / (duration - contact), 0, 1);
-    const index = p.pending
-      ? Math.floor((hitFrame * time) / contact)
-      : hitFrame + Math.floor((17 - hitFrame) * Math.sqrt(progress));
-    let offset = p.pending
-      ? -5 * sin((time / contact) * 3.14)
-      : p.step * (1 - progress) ** 2;
-    frame(
-      "cut" + p.cut,
-      index,
+  else if (atk) {
+    articulatedStrike(
+      p.cut,
+      cuts[p.cut].duration - atk - cuts[p.cut].contact,
       face,
-      x + cos(p.a) * offset,
-      y + sin(p.a) * offset,
+      p.a,
+      x,
+      y,
+      walk,
+    );
+  } else if (!walk && p.guard && clock <= p.chain && p.cut !== 2) {
+    articulatedStrike(
+      p.cut,
+      cuts[p.cut].duration - cuts[p.cut].contact,
+      face,
+      p.a,
+      x,
+      y,
+      false,
     );
   } else if (walk) {
     const phase = Math.floor(walk * 25);
@@ -1013,8 +1351,11 @@ const joints = [
       0.66,
       0.24,
       [
-        0.08, 0.7, 0.46, 0.62, 0.65, 0.55, 0.8, 0.41, 1, 0.4, 1, 0.9, 0.73, 0.9,
-        0.67, 0.72, 0.49, 0.74, 0.09, 0.86,
+        0.06, 0.743, 0.16, 0.718, 0.16, 0.65, 0.28, 0.608, 0.37, 0.66, 0.52,
+        0.615, 0.58, 0.56, 0.68, 0.58, 0.7, 0.52, 0.67, 0.48, 0.78, 0.38, 1,
+        0.39, 1, 0.84, 0.67, 0.84, 0.66, 0.72, 0.75, 0.66, 0.7, 0.64, 0.66,
+        0.71, 0.54, 0.701, 0.49, 0.688, 0.37, 0.717, 0.32, 0.77, 0.19, 0.792,
+        0.07, 0.81,
       ],
     ],
   ],
@@ -1045,6 +1386,7 @@ function prepareParts(k) {
   };
   const trunk = layer();
   trunk.drawImage(I.enemies, ...crops[k], 0, 0, 300, 300);
+  if (k === 3) trunk.clearRect(288, 211, 12, 89);
   const limbs = joints[k].map(([x, y, angle, poly]) => {
     const limb = layer(),
       path = new Path2D();
@@ -1059,6 +1401,16 @@ function prepareParts(k) {
     trunk.restore();
     return { x, y, angle, img: limb.canvas };
   });
+  if (k === 3) {
+    // Continue the dark armour beneath the rotating axe and gauntlets.
+    trunk.globalCompositeOperation = "destination-over";
+    trunk.fillStyle = "#322636";
+    trunk.fill(
+      new Path2D(
+        "M60 152 L135 144 L158 174 L134 198 L149 212 L130 226 L112 234 L87 228 L67 246 Z",
+      ),
+    );
+  }
   return { base: trunk.canvas, limbs };
 }
 function drawRig(e, w, h, charge, lunge, recoil) {
@@ -1078,7 +1430,7 @@ function drawRig(e, w, h, charge, lunge, recoil) {
         ((e.wind > 0 ? 0 : cycle * (k <= 1 ? 0.58 : 0.31)) -
           charge * 1.1 +
           sin(lunge * Math.PI) * 1.3 +
-          recoil * 0.5),
+          recoil * 1.05),
     );
     c.scale(1.025, 1.025);
     c.drawImage(img, -x, -y, 1, 1);
@@ -1225,35 +1577,83 @@ function thorns(u) {
   }
 }
 
+// Unspent knockback is retained across quick successive hits.
+function resolveImpulse(e, dt) {
+  if (!e.knockX && !e.knockY) return;
+  const part = e.hit <= dt ? 1 : 1 - Math.exp(-dt * 23);
+  move(e, e.knockX * part, e.knockY * part);
+  e.knockX *= 1 - part;
+  e.knockY *= 1 - part;
+}
+function reaction(e) {
+  if (!(e.hit > 0))
+    return { compression: 0, lean: 0, lift: 0, recoil: 0, fade: 0 };
+  const t = 1 - e.hit / e.hitSpan;
+  const squeeze = Math.max(0, 1 - t / 0.22) ** 2;
+  const spring = sin(1.65 * Math.PI * t) * Math.pow(1 - t, 1.3) * 1.52;
+  return {
+    compression: e.force * (squeeze - 0.23 * spring),
+    lean: cos(e.impact) * e.force * (0.09 * squeeze + 0.34 * spring),
+    lift: e.lift ? Math.sin(t * Math.PI) * 19 * e.force : 0,
+    recoil: spring * e.force,
+    fade: Math.max(0, 1 - t / 0.34),
+  };
+}
 function enemy(e) {
   const k = e.k,
     w = size[k],
     s = sin(clock * (k === 4 ? 3 : 10) + e.seed),
     h = w * (1 + s * 0.034);
   c.save();
-  let recoil = Math.max(0, e.hit / 0.15),
-    lunge = clamp(1 - (clock - (e.lunge ?? -1)) / 0.22, 0, 1),
-    charge = e.wind > 0 ? 1 - e.wind / e.full : 0;
-  const shift = sin(lunge * 3.14) * 16 - charge * 8;
+  const { compression, lean, lift, recoil, fade } = reaction(e);
+  const lunge = clamp(1 - (clock - (e.lunge ?? -1)) / 0.22, 0, 1);
+  const charge = e.wind > 0 ? 1 - e.wind / e.full : 0;
+  const shift = (sin(lunge * Math.PI) * 16 - charge * 8) * (1 - fade);
+  const facing = e.hit > 0 ? e.hitFace : e.x < p.x ? 1 : -1;
   c.translate(
-    e.x + cos(e.aim || 0) * shift + cos(e.impact || 0) * recoil * 7,
+    e.x + cos(e.aim || 0) * shift,
     e.y +
       sin(e.aim || 0) * shift -
-      (k === 2 ? 6 * s : k <= 1 ? Math.abs(s) * 4 : 0),
+      lift -
+      (k === 2 ? 6 * s : k <= 1 && e.hit <= 0 ? Math.abs(s) * 4 : 0),
   );
-  c.scale(1 + 0.08 * charge - 0.07 * recoil, 1 - 0.11 * charge + 0.05 * recoil);
-  c.scale(e.x < p.x ? 1 : -1, 1);
-  c.rotate(e.hit > 0 ? -0.21 * recoil : e.wind > 0 ? 0.075 : s * 0.035);
+  c.rotate(lean);
+  c.scale(
+    facing * (1 + 0.08 * charge - 0.14 * compression),
+    1 - 0.11 * charge + 0.09 * compression - 0.12 * recoil * sin(e.impact),
+  );
+  c.rotate(e.hit > 0 ? 0 : e.wind > 0 ? 0.075 : s * 0.035);
   if (e.enter > 0) c.globalAlpha = 1 - e.enter / 0.48;
   if (e.y > p.y && Math.abs(e.x - p.x) < w * 0.39 + 15 && e.y - p.y < w * 0.81)
     c.globalAlpha *=
       0.35 +
       0.65 * clamp((Math.abs(e.x - p.x) - w * 0.13) / (w * 0.26 + 15), 0, 1);
-  if (e.hit > 0.09) c.filter = "brightness(155%) saturate(85%)";
+  if (fade > 0.05)
+    c.filter = "brightness(" + Math.round(100 + fade * 97) + "%) saturate(78%)";
   drawRig(e, w, h, charge, lunge, recoil);
+  if (fade > 0.05) {
+    c.filter = "none";
+    c.globalCompositeOperation = "lighter";
+    glow(
+      0,
+      -w * 0.45,
+      w * 0.56,
+      w * 0.11,
+      e.hitTone,
+      fade * 0.7,
+      e.hitStyle === 1 ? 0.8 : -0.65,
+    );
+  }
   c.restore();
   if (e.hp < life[k] && k !== 4) {
     box(e.x - 21, e.y - w * 0.86 - 12, 42, 4, ink);
+    box(
+      e.x - 21,
+      e.y - w * 0.86 - 12,
+      (42 * (e.previousHp || e.hp)) / life[k],
+      3,
+      gold,
+    );
     box(e.x - 21, e.y - w * 0.86 - 12, (42 * e.hp) / life[k], 3, red);
   }
 }
@@ -1744,12 +2144,21 @@ function effectDraw(f) {
       break;
     case "defeat": {
       const w = size[f.k];
-      c.globalAlpha = r * r;
-      c.translate(cos(f.a) * u * 24, -u * 16);
-      c.scale(f.face, 1);
-      c.rotate(0.24 * u);
+      const launch = (1 - r ** 3) * f.force,
+        travel = launch * (f.water ? 12 : 46);
+      c.globalAlpha = clamp(1.35 - u * 1.68, 0, 1);
+      c.translate(
+        cos(f.a) * travel,
+        sin(f.a) * travel +
+          u * u * 21 -
+          Math.sin(u * Math.PI) * (f.lift ? 41 : 21) * f.force,
+      );
+      c.rotate(cos(f.a) * launch * 0.76);
+      c.scale(f.face, 1 - 0.13 * u);
+      if (u < 0.17) c.filter = "brightness(170%)";
       c.drawImage(I.enemies, ...crops[f.k], -w / 2, -0.88 * w, w, w);
-      c.globalAlpha = r;
+      c.filter = "none";
+      c.globalAlpha = r * clamp(u * 6, 0, 1);
       for (let i = 0; i < 18; i++) {
         let x = sin(i * 123) * w * (0.26 + u * 0.55),
           y = -(i % 7) * 0.1 * w - u * 67;
@@ -1948,6 +2357,8 @@ function hud() {
       "center",
     );
     box(433, 54, 414, 8, ink);
+    if (boss.hp > 0 && boss.previousHp)
+      box(433, 54, (414 * boss.previousHp) / life[4], 8, gold);
     box(433, 54, (414 * Math.max(0, boss.hp)) / life[4], 8, red);
     if (
       Math.abs(boss.x - cam.x - 640) > 615 ||
@@ -2036,7 +2447,7 @@ function title() {
   text("开始作战", 99, 581, 24);
   text("ENTER   →", 376, 580, 16, white, "right");
   text("WASD  移动      空格  闪避      Q  绝影      E  破流", 77, 656, 17);
-  text("F11   全屏     /     v0.6", 1220, 656, 15, white, "right");
+  text("F11   全屏     /     v0.7", 1220, 656, 15, white, "right");
 }
 function draw() {
   if (mode === "load") {
