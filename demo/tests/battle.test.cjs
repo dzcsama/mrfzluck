@@ -100,3 +100,43 @@ mobs=[];spawn(3);let e=mobs[0];Object.assign(e,{x:p.x+50,y:p.y,enter:0})
 attack(0);assert.ok(p.pending);input('Space');assert.ok(!p.pending)
 hurt(7);p.dash=0;attack(.01);attack(.01);assert.equal(e.hp,life[3]-72)`,
 );
+check(
+  "dash distance stays constant at different frame rates",
+  `
+for(let hz of [30,60,144]){
+ start();mobs=[];input("KeyW");input("Space")
+ const y=p.y
+ while(p.dash>0)update(1/hz)
+ assert.ok(Math.abs(y-p.y-197.2)<.001)
+}`,
+);
+check(
+  "one early dodge is buffered but pause discards it",
+  `
+p.cd=.12;input('Space');for(let i=0;i<9;i++)update(.016)
+assert.ok(p.dash>0);assert.equal(p.buffer,null)
+start();p.cd=.12;input('Space');input('Escape');input('Escape')
+for(let i=0;i<9;i++)update(.016);assert.equal(p.dash,0)
+`,
+);
+check(
+  "attack follows movement before contact, mouse overrides tracking",
+  `
+mobs=[];spawn(1);const t=mobs[0]
+Object.assign(t,{x:p.x+100,y:p.y,enter:0});attack(0)
+t.y+=40;attack(.05);assert.ok(p.a>0&&p.a<=.201)
+mouse={x:p.x-cam.x-100,y:p.y-cam.y-36}
+attack(.05);assert.equal(p.a,Math.PI);assert.equal(p.track,null)
+`,
+);
+check(
+  "root telegraph locks onto the ground and permits evasion",
+  `
+mobs=[];spawn(4);boss.hp=life[4]/2
+bossPattern(boss,.01);clock+=.5;bossPattern(boss,.01)
+assert.equal(boss.roots.length,3)
+const center=boss.roots[1];p.y-=260;assert.equal(center.y,670)
+bossPattern(boss,1.1);assert.equal(p.hp,100);assert.equal(boss.roots,null)
+clock+=6;bossPattern(boss,.01);bossPattern(boss,1.1);assert.equal(p.hp,85)
+`,
+);
