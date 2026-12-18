@@ -1,24 +1,102 @@
-const {test}=require('node:test')
-const assert=require('node:assert/strict')
-const vm=require('node:vm')
-const code=require('node:fs').readFileSync(__dirname+'/../game.js','utf8')
-function check(name,src){
- test(name,()=>vm.runInNewContext(code+'\nsound=()=>{};audio={resume(){}};start();'+src,{
- assert,document:{querySelector(){return {getContext(){return {scale(){}}}}}},performance,requestAnimationFrame(){},Image:class{decode(){}},onkeydown:null,onkeyup:null,onblur:null,onpointermove:null,onpointerup:null,oncontextmenu:null
- }))
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const code = require("node:fs").readFileSync(__dirname + "/../game.js", "utf8");
+function check(name, src) {
+  test(name, () =>
+    vm.runInNewContext(
+      code + "\nsound=()=>{};audio={resume(){}};start();" + src,
+      {
+        assert,
+        document: {
+          querySelector() {
+            return {
+              getContext() {
+                return { scale() {} };
+              },
+            };
+          },
+        },
+        performance,
+        requestAnimationFrame() {},
+        Image: class {
+          decode() {}
+        },
+        onkeydown: null,
+        onkeyup: null,
+        onblur: null,
+        onpointermove: null,
+        onpointerup: null,
+        oncontextmenu: null,
+      },
+    ),
+  );
 }
-check('dodge and perfect timing',`
- input('Space');hurt(12);assert.equal(p.hp,100);assert.equal(p.sp,70);hurt(12);assert.equal(p.sp,70)`)
-check('flow kills ordinary enemies and preserves boss',`
+check(
+  "dodge and perfect timing",
+  `
+ input('Space');hurt(12);assert.equal(p.hp,100);assert.equal(p.sp,70);hurt(12);assert.equal(p.sp,70)`,
+);
+check(
+  "flow kills ordinary enemies and preserves boss",
+  `
  mobs=[];spawn(0);spawn(4);clock=10.1
  for(let e of mobs)Object.assign(e,{x:1069,y:675,enter:0})
- update(.016);assert.equal(kills,1);assert.equal(boss.hp,life[4])`)
-check('six pulses and no repeat below limit',`
+ update(.016);assert.equal(kills,1);assert.equal(boss.hp,life[4])`,
+);
+check(
+  "six pulses and no repeat below limit",
+  `
  mobs=[];p.sp=100;input('KeyE');for(let i=0;i<61;i++)update(1/60)
- assert.equal(p.pulses,6);input('KeyE');assert.equal(p.cast,0)`)
-check('boss appears, victory, restart, defeat',`
+ assert.equal(p.pulses,6);input('KeyE');assert.equal(p.cast,0)`,
+);
+check(
+  "boss appears, victory, restart, defeat",
+  `
  clock=42;update(.016);assert.ok(boss);boss.enter=0;hit(boss,2000,0)
  for(let i=0;i<70;i++)update(1/60);assert.equal(mode,'end');assert.ok(win)
- input('Enter');assert.equal(clock,0);assert.equal(boss,null);hurt(100);assert.equal(mode,'end');assert.ok(!win)`)
-check('pause and resume clear movement',`
- input('KeyW');input('Escape');assert.equal(mode,'pause');assert.equal(K.size,0);input('Escape');assert.equal(mode,'play')`)
+ input('Enter');assert.equal(clock,0);assert.equal(boss,null);hurt(100);assert.equal(mode,'end');assert.ok(!win)`,
+);
+check(
+  "pause and resume clear movement",
+  `
+ input('KeyW');input('Escape');assert.equal(mode,'pause');assert.equal(K.size,0);input('Escape');assert.equal(mode,'play')`,
+);
+check(
+  "basic attacks connect on their own contact frames",
+  `
+for(let i=0;i<3;i++){
+ start();mobs=[];spawn(3);let e=mobs[0];Object.assign(e,{enter:0,x:p.x+80,y:p.y})
+ combo=i;attack(0);attack(cuts[i].contact-.002)
+ assert.equal(e.hp,life[3]);attack(.004)
+ assert.equal(e.hp,life[3]-cuts[i].damage);assert.equal(freeze,cuts[i].stop)
+ attack(.01);assert.equal(e.hp,life[3]-cuts[i].damage)
+}`,
+);
+check(
+  "rush transfers on defeat and combines damage numbers",
+  `
+mobs=[];spawn(0);spawn(3);const [a,b]=mobs
+Object.assign(a,{enter:0,x:p.x+55,y:p.y,hp:1})
+Object.assign(b,{enter:0,x:p.x+111,y:p.y})
+input('KeyQ');for(let i=0;i<45;i++)attack(.016)
+assert.equal(p.strikes,5);assert.equal(kills,1)
+assert.equal(b.hp,life[3]-3*22-51)
+assert.deepEqual(fx.filter(f=>f.owner===b).map(f=>f.str),[117])
+input('KeyQ');assert.equal(p.rush,0)`,
+);
+check(
+  "wave can steer and strike beyond the surrounding slash",
+  `
+mobs=[];spawn(3);let e=mobs[0];Object.assign(e,{enter:0,x:p.x,y:p.y-454})
+p.sp=100;input('KeyE');attack(.09);assert.equal(e.hp,life[3]-45)
+input('KeyD');for(let i=0;i<40;i++)attack(.016)
+assert.ok(Math.abs(p.aim)<.01);assert.equal(e.hp,life[3]-45)`,
+);
+check(
+  "dodge cancels a windup and a perfect dodge counters once",
+  `
+mobs=[];spawn(3);let e=mobs[0];Object.assign(e,{x:p.x+50,y:p.y,enter:0})
+attack(0);assert.ok(p.pending);input('Space');assert.ok(!p.pending)
+hurt(7);p.dash=0;attack(.01);attack(.01);assert.equal(e.hp,life[3]-72)`,
+);

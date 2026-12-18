@@ -38,6 +38,65 @@ let mode = "load",
   win,
   flash,
   warning;
+// The extended sword is visible at frames 9, 7 and 8 of the three supplied sheets.
+const cuts = [
+  {
+    duration: 0.56,
+    contact: 0.19,
+    frame: 9,
+    reach: 164,
+    damage: 41,
+    stop: 0.032,
+  },
+  {
+    duration: 0.49,
+    contact: 0.145,
+    frame: 7,
+    reach: 172,
+    damage: 44,
+    stop: 0.023,
+  },
+  {
+    duration: 0.77,
+    contact: 0.26,
+    frame: 8,
+    reach: 198,
+    damage: 82,
+    stop: 0.062,
+  },
+];
+function nearest(o, range) {
+  let best = null;
+  for (let e of mobs)
+    if (e.hp > 0 && e.enter <= 0 && dist(o, e) < range) {
+      range = dist(o, e);
+      best = e;
+    }
+  return best;
+}
+function steel(heavy = false) {
+  if (!audio?.createBuffer || muted) return;
+  let len = heavy ? 0.22 : 0.103,
+    b = audio.createBuffer(
+      1,
+      Math.floor(audio.sampleRate * len),
+      audio.sampleRate,
+    ),
+    data = b.getChannelData(0);
+  for (let i = 0; i < data.length; i++)
+    data[i] = (rand() * 2 - 1) * Math.pow(1 - i / data.length, 4);
+  const src = audio.createBufferSource(),
+    filter = audio.createBiquadFilter(),
+    g = audio.createGain();
+  src.buffer = b;
+  filter.type = "bandpass";
+  filter.frequency.value = heavy ? 2400 : 4600;
+  filter.frequency.exponentialRampToValueAtTime(420, audio.currentTime + len);
+  g.gain.value = 0.36;
+  src.connect(filter).connect(g).connect(audio.destination);
+  src.start();
+  sound(heavy ? 756 : 1298, heavy ? 660 : 1150, 0.31, 0.035);
+}
 function sound(a, b, len = 0.15, vol = 0.055, type = "sine") {
   if (!audio || muted) return;
   const o = audio.createOscillator(),
@@ -62,6 +121,13 @@ function start() {
     x: 1200,
     y: 670,
     hp: 100,
+    qcd: 0,
+    rush: 0,
+    recoil: 0,
+    step: 0,
+    streak: 0,
+    until: 0,
+    counter: false,
     sp: 35,
     inv: 0,
     dash: 0,
@@ -116,24 +182,55 @@ function input(key) {
   }
   if (mode !== "play") return;
   K.add(key);
-  if (key === "Space" && !p.cd && !p.cast) {
+  if (key === "KeyQ" && !p.qcd && !p.cast && !p.dash) {
+    const target = nearest(p, 398);
+    if (!target) {
+      label(p, "范围内无目标", ice);
+      return;
+    }
+    p.skill = clock;
+    Object.assign(p, {
+      rush: 0.68,
+      qcd: 7,
+      inv: 0.82,
+      atk: 0,
+      pending: false,
+      focus: target,
+      strikes: 0,
+    });
+    effect("seal", target, 0.56, { col: gold });
+    sound(240, 1320, 0.25);
+  }
+  if (key === "Space" && !p.cd && !p.cast && !p.rush) {
+    p.pending = false;
+    p.atk = 0;
+    p.step = 0;
     let [x, y] = axes();
     p.dir = x || y ? Math.atan2(y, x) : p.a;
     p.cd = 1.25;
     p.dash = 0.17;
     p.inv = 0.32;
     p.parry = true;
+    p.trail = 0;
+    p.face = cos(p.dir) > 0 ? -1 : 1;
+    effect("wake", p, 0.32, { a: p.dir, col: ice });
     sound(530, 45, 0.25, 0.06, "triangle");
   }
-  if (key === "KeyE" && p.sp >= 100 && !p.cast) {
+  if (key === "KeyE" && p.sp >= 100 && !p.cast && !p.rush) {
     p.sp = 0;
+    p.skill = clock;
     p.cast = 0.95;
     p.inv = 1.18;
     p.dash = 0;
     p.pulses = 0;
     p.pending = false;
     p.atk = 0;
-    flash = 0.3;
+    p.step = 0;
+    p.aim = mouse
+      ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
+      : angle(p, nearest(p, 600) || { x: p.x + cos(p.a), y: p.y + sin(p.a) });
+    effect("seal", p, 0.9, { col: red });
+    flash = 0.14;
     shake = 8;
     sound(100, 1200, 0.8, 0.1, "triangle");
     sound(160, 34, 1, 0.18);
@@ -195,7 +292,7 @@ function move(o, x, y) {
     }
   }
 }
-const size = [78, 108, 99, 132, 216],
+const size = [63, 86, 80, 108, 182],
   life = [48, 74, 54, 168, 1540],
   speed = [79, 128, 64, 62, 60];
 function spawn(k, a = rand() * T, r = 530) {
@@ -235,23 +332,56 @@ function sparks(o, col, n) {
   }
 }
 function label(o, str, col = white) {
+  const numeric = typeof str === "number";
+  if (numeric && (p.rush || p.cast)) {
+    const prev = fx.find(
+      (f) => f.kind === "label" && f.owner === o && f.skill === p.skill,
+    );
+    if (prev) {
+      prev.str += str;
+      prev.life = prev.max;
+      prev.col = gold;
+      prev.x = o.x;
+      prev.y = o.y - size[o.k] * 0.9 - 13;
+      return;
+    }
+  }
   effect("label", o, 0.62, {
+    owner: o,
+    skill: numeric && (p.rush || p.cast) ? p.skill : null,
     str,
     col,
     x: o.x + rand() * 24 - 12,
-    y: o.y - 70,
+    y: o.y - (numeric ? size[o.k] * 0.9 + 13 : 92),
   });
 }
 function hit(e, n, a, push = 12, water = false) {
   if (e.hp <= 0 || e.enter > 0) return;
   e.hp -= n;
-  e.hit = 0.115;
+  e.hit = 0.15;
+  e.impact = a;
+  if (!water) {
+    p.streak = clock < p.until ? p.streak + 1 : 1;
+    p.until = clock + 1.72;
+    effect("contact", e, n >= 70 ? 0.27 : 0.18, {
+      a: a + (p.cut === 1 ? -0.75 : 0.65),
+      weight: n >= 70 ? 1.55 : 1,
+      col: n >= 70 ? gold : "#ff7441",
+      y: e.y - size[e.k] * 0.43,
+    });
+  }
   move(e, (cos(a) * push) / (e.k + 1), (sin(a) * push) / (e.k + 1));
   sparks(e, water ? ice : gold, 7);
   label(e, n, water ? ice : n >= 70 ? gold : white);
   if (!water && !p.cast) p.sp = Math.min(100, p.sp + 7);
   if (e.hp <= 0) {
     kills++;
+    effect("defeat", e, 0.31, {
+      k: e.k,
+      face: e.x < p.x ? 1 : -1,
+      a,
+      col: water ? ice : gold,
+    });
     sparks(e, water ? ice : red, 17);
     if (kills % 6 === 0) {
       p.hp = Math.min(100, p.hp + 12);
@@ -272,7 +402,9 @@ function hurt(n) {
     if (p.parry && p.dash > 0) {
       p.parry = false;
       p.sp = Math.min(100, p.sp + 35);
-      freeze = 0.095;
+      freeze = 0.075;
+      p.counter = true;
+      effect("seal", p, 0.45, { col: ice });
       p.cd = 0.25;
       label(p, "完美闪避", ice);
       sound(780, 1450, 0.35);
@@ -280,6 +412,7 @@ function hurt(n) {
     return;
   }
   p.hp -= n;
+  p.recoil = 0.24;
   p.inv = 0.78;
   shake = 7;
   label(p, "−" + n, red);
@@ -290,13 +423,14 @@ function hurt(n) {
   }
 }
 function slash(a, r, power, span, col) {
-  effect("slash", p, 0.28, {
+  effect("slash", p, power > 60 ? 0.35 : 0.245, {
     a,
     r,
     span,
     col,
     y: p.y - 38,
-    reverse: combo % 2,
+    reverse: p.cut === 1,
+    tilt: [-0.16, 0.52, -0.6][p.cut],
   });
   sound(440 + (combo % 3) * 80, 46, 0.18, 0.065, "triangle");
   let landed = false;
@@ -311,59 +445,129 @@ function slash(a, r, power, span, col) {
       landed = true;
     }
   if (landed) {
-    freeze = 0.039;
-    shake = power > 60 ? 6 : 3;
+    freeze = cuts[p.cut].stop;
+    steel(power > 60);
+    shake = power > 60 ? 6 : 2.2;
     sound(180, 32, 0.17, 0.1);
     sound(1930, 580, 0.08, 0.024, "square");
   }
 }
 function attack(dt) {
   p.atk = Math.max(0, p.atk - dt);
+  if (p.rush > 0) {
+    p.rush = Math.max(0, p.rush - dt);
+    if (p.strikes < 5 && 0.68 - p.rush >= p.strikes * 0.128) {
+      let t = p.focus;
+      if (t.hp <= 0 || dist(t, p) > 480)
+        t = p.focus = nearest(t, 250) || nearest(p, 398);
+      if (!t || dist(t, p) > 480) {
+        p.rush = 0;
+        return;
+      }
+      const j = p.strikes++,
+        a = angle(p, t),
+        dir = a + (j % 2 ? -0.74 : 0.74);
+      p.face = cos(a) > 0 ? -1 : 1;
+      if (j === 0 || j === 2)
+        effect("thread", p, 0.21, { a, d: dist(p, t), y: p.y - 38, col: gold });
+      effect("trace", t, 0.22, {
+        a: dir,
+        col: j === 4 ? gold : red,
+        y: t.y - size[t.k] * 0.42,
+        length: 112,
+      });
+      effect("echo", t, 0.19, { a: dir, face: cos(dir) > 0 ? -1 : 1 });
+      hit(t, j === 4 ? 51 : 22, dir, 6);
+      steel(j === 4);
+      shake = j === 4 ? 5 : 1.5;
+      if (j === 4) freeze = 0.046;
+    }
+    return;
+  }
   if (p.cast > 0) {
     p.cast = Math.max(0, p.cast - dt);
-    if (p.pulses < 6 && 0.95 - p.cast >= p.pulses * 0.15) {
-      let i = p.pulses++,
-        a = i * 2.4;
-      sparks({ x: p.x + cos(a) * 185, y: p.y + sin(a) * 130 }, gold, 13);
-      effect("slash", p, 0.34, {
-        a,
-        r: 339,
-        span: 2.9,
+    let [x, y] = axes();
+    const desired = mouse
+      ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
+      : x || y
+        ? Math.atan2(y, x)
+        : p.aim;
+    p.aim += clamp(
+      Math.atan2(sin(desired - p.aim), cos(desired - p.aim)),
+      -dt * 6,
+      dt * 6,
+    );
+    p.face = cos(p.aim) > 0 ? -1 : 1;
+    if (p.pulses < 6 && 0.95 - p.cast >= 0.08 + p.pulses * 0.146) {
+      const i = p.pulses++,
+        last = i === 5,
+        a = p.aim;
+      effect("slash", p, last ? 0.52 : 0.32, {
+        skill: true,
+        a: a + i * 1.95,
+        r: last ? 355 : 175 + i * 32,
+        span: last ? 3.1 : 2.1,
         col: i % 2 ? gold : red,
-        y: p.y - 38,
+        y: p.y - 35,
         reverse: i % 2,
+        tilt: i % 2 ? 0.22 : -0.22,
       });
-      effect("beam", p, 0.32, { a, col: i % 2 ? gold : red });
-      for (let e of mobs)
-        if (dist(p, e) < 368)
-          hit(e, i === 5 ? 108 : 36, angle(p, e), i === 5 ? 68 : 0);
-      shake = i === 5 ? 11 : 4;
+      effect("wave", p, 0.4, { a, col: last ? gold : red, y: p.y - 36, last });
+      for (let e of mobs) {
+        let d = dist(p, e),
+          dir = angle(p, e),
+          aimed = d < 535 && cos(dir - a) > 0.922;
+        if (d < 352 || aimed)
+          hit(e, (last ? 88 : 31) + (aimed ? 14 : 0), dir, last ? 60 : 0);
+      }
+      shake = last ? 8 : 2;
+      steel(last);
       sound(620 + i * 110, 68, 0.22, 0.08, "triangle");
+      if (last) {
+        flash = 0.11;
+        sound(92, 28, 0.36, 0.18);
+      }
     }
     return;
   }
   if (p.dash > 0) return;
-  if (p.atk === 0) {
-    let target = mobs
-      .filter((e) => e.enter <= 0 && e.hp > 0)
-      .sort((a, b) => dist(a, p) - dist(b, p))[0];
-    if (mouse || (target && dist(target, p) < 174 + size[target.k] * 0.24)) {
+  if (p.counter) {
+    p.counter = false;
+    let target = nearest(p, 300);
+    if (target) {
+      p.a = angle(p, target);
+      p.face = cos(p.a) > 0 ? -1 : 1;
+      p.cut = 2;
+      p.step = 18;
+      p.atk = 0.51;
+      p.pending = false;
+      slash(p.a, 300, 72, 1.72, ice);
+    }
+    return;
+  }
+  if (!p.atk) {
+    let target = nearest(p, 230);
+    if (mouse || (target && dist(target, p) < 154 + size[target.k] * 0.24)) {
       p.a = mouse
-        ? angle({ x: p.x - cam.x, y: p.y - cam.y - 45 }, mouse)
+        ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
         : angle(p, target);
       p.face = cos(p.a) > 0 ? -1 : 1;
-      p.atk = 0.65;
-      p.pending = true;
+      if (clock > p.chain) combo = 0;
       p.cut = combo++ % 3;
+      p.atk = cuts[p.cut].duration;
+      p.pending = true;
+      p.chain = clock + p.atk + 0.55;
     }
   }
-  if (p.pending && p.atk <= 0.49) {
+  const cut = cuts[p.cut];
+  if (p.pending && p.atk <= cut.duration - cut.contact) {
     p.pending = false;
+    p.step = p.cut === 2 ? 22 : 11;
     slash(
       p.a,
-      p.cut === 2 ? 224 : 192,
-      p.cut === 2 ? 79 : 43,
-      p.cut === 2 ? 1.95 : 1.37,
+      cut.reach,
+      cut.damage,
+      p.cut === 2 ? 1.87 : 1.36,
       p.cut === 2 ? gold : red,
     );
   }
@@ -382,14 +586,18 @@ function update(dt) {
   }
   let [x, y] = axes(),
     a = Math.atan2(y, x);
-  for (let key of ["inv", "dash", "cd"]) p[key] = Math.max(0, p[key] - dt);
+  for (let key of ["inv", "dash", "cd", "qcd", "recoil"])
+    p[key] = Math.max(0, p[key] - dt);
   if (p.dash) {
     move(p, cos(p.dir) * dt * 1160, sin(p.dir) * dt * 1160);
-    effect("ghost", p, 0.2, { face: p.face });
+    if (clock >= p.trail) {
+      effect("ghost", p, 0.18, { face: p.face });
+      p.trail = clock + 0.028;
+    }
   } else if (x || y) {
     p.walk += dt;
     p.idle = 0;
-    if (x && !p.atk) {
+    if (x && !p.atk && !p.rush && !p.cast) {
       p.face = -Math.sign(x);
       p.a = a;
     }
@@ -444,6 +652,7 @@ function update(dt) {
     if (e.wind > 0) {
       e.wind -= dt;
       if (e.wind <= 0) {
+        e.lunge = clock;
         if (e.zone) {
           effect("ring", e.zone, 0.38, { r: e.radius, col: red });
           if (dist(e.zone, p) < e.radius) hurt(k === 4 ? 16 : 10);
@@ -497,7 +706,7 @@ function update(dt) {
     s.x += cos(s.a) * dt * s.v;
     s.y += sin(s.a) * dt * s.v;
     s.life -= dt;
-    if (dist(s, p) < 30) {
+    if (dist(s, p) < 25) {
       hurt(7);
       s.life = 0;
     }
@@ -564,7 +773,7 @@ function motes(t) {
   }
   c.globalAlpha = 1;
 }
-function frame(key, index, face, x, y, s = 183) {
+function frame(key, index, face, x, y, s = 146) {
   c.save();
   c.translate(x, y);
   c.scale(face, 1);
@@ -588,12 +797,44 @@ function hero() {
   c.shadowBlur = cast ? 19 : 6;
   if (p.inv > 0 && !dash && !cast)
     c.globalAlpha = 0.74 + 0.24 * cos(clock * 49);
-  if (cast) frame("cut2", Math.floor((0.95 - cast) * 46) % 18, face, x, y);
+  if (p.recoil)
+    c.translate(face * 7 * sin(p.recoil * 13), -3 * sin(p.recoil * 13));
+  if (p.rush)
+    frame(
+      "cut" + (p.strikes % 3),
+      Math.min(17, Math.floor(((0.68 - p.rush) % 0.128) * 133)),
+      face,
+      x,
+      y,
+    );
+  else if (cast)
+    frame(
+      "cut" + (p.pulses % 3),
+      Math.floor((0.95 - cast) * 114) % 18,
+      face,
+      x,
+      y,
+    );
   else if (dash)
     frame("run1", Math.floor(clock * 38) % 12, cos(p.dir) > 0 ? -1 : 1, x, y);
-  else if (atk)
-    frame("cut" + p.cut, Math.floor((0.65 - atk) * 27.6), face, x, y);
-  else if (walk) frame("pace0", Math.floor(walk * 25) % 15, face, x, y);
+  else if (atk) {
+    const { duration, contact, frame: hitFrame } = cuts[p.cut],
+      time = duration - atk,
+      progress = clamp((time - contact) / (duration - contact), 0, 1);
+    const index = p.pending
+      ? Math.floor((hitFrame * time) / contact)
+      : hitFrame + Math.floor((17 - hitFrame) * Math.sqrt(progress));
+    let offset = p.pending
+      ? -5 * sin((time / contact) * 3.14)
+      : p.step * (1 - progress) ** 2;
+    frame(
+      "cut" + p.cut,
+      index,
+      face,
+      x + cos(p.a) * offset,
+      y + sin(p.a) * offset,
+    );
+  } else if (walk) frame("pace0", Math.floor(walk * 25) % 15, face, x, y);
   else frame("ready", Math.round(17 - 17 * cos(p.idle * 1.55)), face, x, y);
   c.restore();
 }
@@ -610,11 +851,21 @@ function enemy(e) {
     s = sin(clock * (k === 4 ? 3 : 10) + e.seed),
     h = w * (1 + s * 0.034);
   c.save();
-  c.translate(e.x, e.y);
+  let recoil = Math.max(0, e.hit / 0.15),
+    lunge = clamp(1 - (clock - (e.lunge ?? -1)) / 0.22, 0, 1),
+    charge = e.wind > 0 ? 1 - e.wind / e.full : 0;
+  const shift = sin(lunge * 3.14) * 16 - charge * 8;
+  c.translate(
+    e.x + cos(e.aim || 0) * shift + cos(e.impact || 0) * recoil * 7,
+    e.y +
+      sin(e.aim || 0) * shift -
+      (k === 2 ? 6 * s : k <= 1 ? Math.abs(s) * 4 : 0),
+  );
+  c.scale(1 + 0.08 * charge - 0.07 * recoil, 1 - 0.11 * charge + 0.05 * recoil);
   c.scale(e.x < p.x ? 1 : -1, 1);
-  c.rotate(e.hit > 0 ? 0.13 : e.wind > 0 ? 0.075 : s * 0.035);
+  c.rotate(e.hit > 0 ? -0.21 * recoil : e.wind > 0 ? 0.075 : s * 0.035);
   if (e.enter > 0) c.globalAlpha = 1 - e.enter / 0.48;
-  if (e.hit > 0) c.filter = "brightness(245%) saturate(50%)";
+  if (e.hit > 0.09) c.filter = "brightness(245%) saturate(50%)";
   c.drawImage(
     I.enemies,
     ...crops[k],
@@ -712,66 +963,211 @@ function effectDraw(f) {
     case "label":
       c.shadowBlur = 5;
       c.shadowColor = "#020315";
-      text(f.str, 0, -u * 54, 20 + 5 * r, f.col, "center", 800);
+      text(f.str, 0, -u * 54, 16 + 5 * r, f.col, "center", 800);
       break;
     case "ring":
       ellipse(0, 0, f.r * (1 - 0.4 * r), f.r * (1 - 0.4 * r), "#ff452850");
       ellipse(0, 0, f.r, f.r, f.col, 8 * r);
       break;
-    case "beam":
+    case "thread": {
+      c.rotate(f.a);
+      for (let i = -1; i <= 1; i++) {
+        c.beginPath();
+        c.moveTo(15 + u * f.d * 0.7, 0);
+        c.quadraticCurveTo(f.d * 0.65, i * r * 39, f.d, 0);
+        c.strokeStyle = i === 0 ? white : f.col;
+        c.lineWidth = r * (i ? 1 : 3);
+        c.stroke();
+      }
+      break;
+    }
+    case "echo":
+      c.globalAlpha = r * 0.76;
+      c.globalCompositeOperation = "lighter";
+      frame("cut1", 7, f.face, -cos(f.a) * 56, 34 - sin(f.a) * 56, 133);
+      break;
+    case "defeat": {
+      const w = size[f.k];
+      c.globalAlpha = r * r;
+      c.translate(cos(f.a) * u * 24, -u * 16);
+      c.scale(f.face, 1);
+      c.rotate(0.24 * u);
+      c.drawImage(I.enemies, ...crops[f.k], -w / 2, -0.88 * w, w, w);
+      c.globalAlpha = r;
+      for (let i = 0; i < 18; i++) {
+        let x = sin(i * 123) * w * (0.26 + u * 0.55),
+          y = -(i % 7) * 0.1 * w - u * 67;
+        c.fillStyle = i % 4 ? "#17132b" : f.col;
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(x + 6 * r, y - 12 * r);
+        c.lineTo(x + 10 * r, y + 3 * r);
+        c.fill();
+      }
+      break;
+    }
+    case "wake":
+      c.rotate(f.a);
+      for (let j = -3; j <= 3; j++) {
+        let x = 140 * u + sin(j * 12) * 34,
+          y = j * 7 - 23 * cos(f.a);
+        line(x, y, x + 112 * r, y * 0.82, j % 2 ? ice : white, 1.7 * r);
+      }
+      break;
+    case "seal": {
+      c.scale(1, 0.64);
+      c.rotate(u * 1.5);
+      const R = (f.col === ice ? 109 : 80) * (1 + 0.6 * u);
+      for (let j = 0; j < 8; j++) {
+        c.rotate(T / 8);
+        c.beginPath();
+        c.arc(0, 0, R, 0, 0.58);
+        c.strokeStyle = f.col;
+        c.lineWidth = r * 2;
+        c.stroke();
+        line(R - 14, 0, R + 17, 0, white, 1.4);
+        line(R, 0, R + 7, 7, f.col, 2);
+        line(R + 7, 7, R + 14, 0, f.col, 2);
+      }
+      break;
+    }
+    case "contact": {
       c.rotate(f.a);
       c.globalCompositeOperation = "lighter";
-      box(
-        -370,
-        -11 * r,
-        740,
-        22 * r,
-        gradient(-370, 0, 370, 0, "#ff211100", f.col, "#ff421100"),
-      );
-      box(-303, -2 * r, 606, 4 * r, white);
+      const w = f.weight * (0.55 + u) * r;
+      const glow = c.createRadialGradient(0, 0, 0, 0, 0, 52 * w);
+      glow.addColorStop(0, "#ffefaf");
+      glow.addColorStop(0.28, "#ff79308c");
+      glow.addColorStop(1, "#ff200000");
+      box(-55 * w, -55 * w, 110 * w, 110 * w, glow);
+      for (let j = 0; j < 8; j++) {
+        c.rotate(T / 8);
+        const d = (j % 4 === 0 ? 104 : j % 2 ? 26 : 52) * w;
+        c.fillStyle = j % 2 ? f.col : white;
+        c.beginPath();
+        c.moveTo(0, -5 * w);
+        c.lineTo(d, 0);
+        c.lineTo(0, 5 * w);
+        c.fill();
+      }
       break;
-    case "slash": {
-      c.scale(1, 0.85);
+    }
+    case "trace":
+    case "wave": {
       c.rotate(f.a);
-      if (f.reverse) c.scale(1, -1);
-      const R = f.r * (0.8 + 0.25 * u),
-        end = f.span * (Math.min(2, u * 8) - 1),
-        begin = -f.span + u * u * f.span * 1.94;
-      c.shadowColor = f.col;
-      c.shadowBlur = 9;
-      for (let j = 0; j < 12; j++) {
-        let a = begin + ((end - begin) * j) / 12,
-          d = R * (0.85 + (0.24 * j) / 12) + sin(j * 75) * 9;
+      let wave = f.kind === "wave",
+        L = wave ? 535 : f.length;
+      if (!wave) c.translate(-L, 0);
+      const end = wave ? L * (0.55 + 0.45 * Math.min(1, u * 4)) : L * 2,
+        start = end * u * u;
+      const width = (wave ? (f.last ? 40 : 23) : 20) * r;
+      for (let j = 0; j < 7; j++) {
+        let off = j < 3 ? 0 : sin(j * 17) * width * 1.4;
+        const path = (v, side) => {
+          let bend = sin(v * Math.PI),
+            spine = wave ? sin(v * 6.28 - u * 5) * width * 0.6 : 0;
+          c.lineTo(
+            start + (end - start) * v,
+            spine +
+              bend *
+                (off +
+                  side *
+                    width *
+                    [1, 0.55, 0.13, 0.033, 0.074, 0.042, 0.023][j]),
+          );
+        };
+        c.beginPath();
+        for (let i = 0; i <= 32; i++) path(i / 32, 1);
+        for (let i = 32; i >= 0; i--) path(i / 32, -1);
+        c.fillStyle = [
+          "#3e071b99",
+          f.col,
+          "#fffbe1",
+          "#ffcea2",
+          red,
+          gold,
+          white,
+        ][j];
+        c.fill();
+      }
+      if (wave) {
+        c.translate(end, 0);
+        c.globalAlpha *= 0.76;
+        for (let side of [-1, 1]) {
+          c.beginPath();
+          c.moveTo(12, 0);
+          c.quadraticCurveTo(-50, side * width, -119, side * width * 2.1);
+          c.quadraticCurveTo(-68, side * width * 0.4, -31, 0);
+          c.fillStyle = gold;
+          c.fill();
+        }
+      }
+      break;
+    }
+    case "slash": {
+      c.rotate(f.a);
+      c.scale(1, f.reverse ? -1 : 1);
+      c.transform(1, 0, f.tilt, 1, 0, 0);
+      const end = f.span * (0.18 + 0.82 * Math.min(1, u * 5)),
+        begin = f.span * (-1 + 1.96 * u * u);
+      const radius = f.r * (0.92 + 0.12 * u),
+        heavy = f.r > 190;
+      if (!f.skill) {
+        const a = end * 0.62;
+        c.beginPath();
+        c.moveTo(20, -8);
+        c.quadraticCurveTo(
+          radius * 0.62,
+          -radius * 0.23,
+          cos(a) * radius,
+          sin(a) * radius,
+        );
+        c.quadraticCurveTo(radius * 0.61, radius * 0.2, 20, 5);
+        c.fillStyle = gradient(
+          15,
+          0,
+          radius,
+          0,
+          "#ffcf8b00",
+          "#ff8c4855",
+          "#ff3e2410",
+        );
+        c.fill();
+      }
+      for (const [offset, width, col] of [
+        [-9, heavy ? 56 : 39, "#43082085"],
+        [0, heavy ? 34 : 24, "#ce142fcc"],
+        [1, 17, f.col],
+        [2, 5, "#fff8ce"],
+        [9, 1.7, gold],
+        [-35, 2, red],
+      ]) {
+        c.beginPath();
+        for (let side of [0, 1])
+          for (let j = 0; j <= 40; j++) {
+            const v = side ? 1 - j / 40 : j / 40,
+              a = begin + (end - begin) * v;
+            const d =
+              radius * (0.72 + 0.28 * v) +
+              (offset - side * width) *
+                Math.sqrt(Math.max(0, sin(v * Math.PI))) *
+                r;
+            c.lineTo(cos(a) * d, sin(a) * d);
+          }
+        c.fillStyle = col;
+        c.fill();
+      }
+      for (let j = 0; j < 33; j++) {
+        const a = begin + (end - begin) * (j / 33),
+          d = radius * (0.73 + (0.25 * j) / 33) + sin(j * 456) * 24;
         line(
           cos(a) * d,
           sin(a) * d,
-          cos(a + 0.06) * d,
-          sin(a + 0.06) * d,
-          j % 2 ? gold : red,
-          2 * r,
+          cos(a + 0.078) * d,
+          sin(a + 0.078) * d,
+          j % 3 ? gold : red,
+          1.4 * r,
         );
-      }
-      for (let [w, col] of [
-        [56, "#b5062760"],
-        [24, f.col],
-        [6, "#fff5c7"],
-      ]) {
-        c.beginPath();
-        for (let j = 0; j <= 42; j++) {
-          let v = j / 42,
-            a = begin + (end - begin) * v,
-            rad = R * (0.77 + 0.23 * v);
-          c.lineTo(cos(a) * rad, sin(a) * rad);
-        }
-        for (let j = 42; j >= 0; j--) {
-          let v = j / 42,
-            a = begin + (end - begin) * v,
-            rad =
-              R * (0.77 + 0.23 * v) - w * Math.pow(sin(v * 3.14159), 0.6) * r;
-          c.lineTo(cos(a) * rad, sin(a) * rad);
-        }
-        c.fillStyle = col;
-        c.fill();
       }
       break;
     }
@@ -783,27 +1179,53 @@ function world() {
   c.translate(-cam.x + (rand() - 0.5) * shake, -cam.y + (rand() - 0.5) * shake);
   c.drawImage(I.map, 0, 0, 2379, 1488);
   box(0, 0, 2379, 1488, "#0d173326");
+  if (p.cast || p.rush) box(cam.x, cam.y, 1280, 720, "#1209235c");
   flow();
   for (let e of mobs) telegraph(e);
   for (let o of [...mobs, p]) {
-    let s = o === p ? 42 : size[o.k] * 0.41;
-    ellipse(o.x, o.y, s, 11, "#07102660");
+    let s = o === p ? 31 : size[o.k] * 0.41;
+    ellipse(o.x, o.y, s, 8, "#07102670");
   }
-  for (let f of fx) if (f.kind === "ghost") effectDraw(f);
+  for (let f of fx)
+    if (["ghost", "seal", "wake", "echo", "defeat"].includes(f.kind))
+      effectDraw(f);
   for (let e of [...mobs, p].sort((a, b) => a.y - b.y))
     e === p ? hero() : enemy(e);
   for (let s of shots) {
+    line(
+      s.x,
+      s.y - 23,
+      s.x - cos(s.a) * 30,
+      s.y - 23 - sin(s.a) * 30,
+      "#ff5a357e",
+      5,
+    );
     ellipse(s.x, s.y - 23, 15, 15, "#ff301c5a");
     ellipse(s.x, s.y - 23, 9, 9, "#ae1d0b");
     ellipse(s.x, s.y - 23, 6, 6, gold);
   }
-  if (p.cast) box(cam.x, cam.y, 1280, 720, "#2b00192a");
-  for (let f of fx) if (f.kind !== "ghost") effectDraw(f);
+
+  for (let f of fx)
+    if (!["ghost", "seal", "wake", "echo", "defeat", "label"].includes(f.kind))
+      effectDraw(f);
+  for (let f of fx) if (f.kind === "label") effectDraw(f);
   c.restore();
   if (flash > 0) box(0, 0, 1280, 720, "rgba(255,236,195," + flash + ")");
   motes(clock);
 }
 function hud() {
+  if (p.cast || p.rush)
+    box(0, 0, 1280, 115, gradient(0, 0, 0, 115, "#040b1cf4", "#040b1c00"));
+  if (clock < p.until && p.streak >= 2) {
+    text(p.streak + "  HIT", 30, 145, 26, p.streak >= 10 ? gold : white);
+    box(30, 155, (108 * (p.until - clock)) / 1.72, 2, gold);
+  }
+  if (p.cast || p.rush) {
+    box(28, 179, 234, 39, gradient(28, 0, 262, 0, "#390c1eef", "#170b2300"));
+    box(28, 179, 3, 39, red);
+    text(p.rush ? "绝影  /  连续追斩" : "破流  /  转向剑气", 42, 205, 18, gold);
+  }
+
   box(0, 0, 1280, 137, gradient(0, 0, 0, 137, "#040d21e8", "#09142900"));
   box(0, 588, 1280, 132, gradient(0, 588, 0, 720, "#00061100", "#020b1cf0"));
   c.save();
@@ -855,6 +1277,7 @@ function hud() {
       white,
       "center",
     );
+
   if (warning) {
     box(480, 91, 320, 36, "#091322de");
     text(warning, 640, 116, 17, flood < 2 ? gold : ice, "center");
@@ -862,12 +1285,13 @@ function hud() {
   text(
     "WASD   移动      按住左键   定向斩击      ESC   暂停",
     30,
-    0.85,
+    679,
     16,
     white,
   );
   for (let [x, key, name, status, done] of [
-    [827, "空格", "闪避", p.cd ? p.cd.toFixed(1) + "s" : "就绪", !p.cd],
+    [825, "Q", "绝影", p.qcd ? p.qcd.toFixed(1) + "s" : "就绪", !p.qcd],
+    [610, "空格", "闪避", p.cd ? p.cd.toFixed(1) + "s" : "就绪", !p.cd],
     [
       1040,
       "E",
@@ -882,7 +1306,7 @@ function hud() {
     text(name, x + 56 - (key === "E" ? 16 : 0), 677, 18);
     text(status, x + 193, 677, 15, done ? gold : ice, "right");
   }
-  if (clock < 5)
+  if (clock < 5 && !p.rush && !p.cast)
     text(
       "靠近敌人自动挥剑   ·   完美闪避可快速回能",
       640,
@@ -916,8 +1340,8 @@ function title() {
   box(76, 539, 324, 66, "#ed4835");
   text("开始作战", 99, 581, 24);
   text("ENTER   →", 376, 580, 16, white, "right");
-  text("WASD  移动      空格  闪避      E  赤霄·破流", 77, 656, 17);
-  text("F11   全屏     /     v0.3", 1220, 656, 15, white, "right");
+  text("WASD  移动      空格  闪避      Q  绝影      E  破流", 77, 656, 17);
+  text("F11   全屏     /     v0.4", 1220, 656, 15, white, "right");
 }
 function draw() {
   if (mode === "load") {
