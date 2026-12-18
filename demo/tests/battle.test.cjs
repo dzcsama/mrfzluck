@@ -140,3 +140,41 @@ bossPattern(boss,1.1);assert.equal(p.hp,100);assert.equal(boss.roots,null)
 clock+=6;bossPattern(boss,.01);bossPattern(boss,1.1);assert.equal(p.hp,85)
 `,
 );
+check(
+  "trails leave fading particles without adding hits",
+  `
+mobs=[];spawnAt=100;spawn(3);const victim=mobs[0]
+Object.assign(victim,{enter:0,x:p.x+120,y:p.y,cd:30})
+p.cut=0;slash(0,164,41,1.36,red)
+assert.equal(victim.hp,life[3]-41)
+assert.equal(p.streak,1)
+assert.equal(fx.filter(f=>f.kind==="embers").length,1)
+mobs=[];for(let i=0;i<26;i++)update(1/60)
+assert.ok(!fx.some(f=>f.kind==="slash"))
+assert.ok(fx.some(f=>f.kind==="embers"))
+for(let i=0;i<40;i++)update(1/60)
+assert.equal(fx.length,0)
+assert.equal(p.streak,1)
+`,
+);
+check(
+  "sword trail, rush, wave and embers draw finite coordinates at every phase",
+  `
+let stamps=0
+function finite(...args){for(const n of args)if(typeof n==='number'&&!Number.isFinite(n))throw Error('invalid coordinate')}
+Object.assign(c,{save(){},restore(){},translate:finite,rotate:finite,transform:finite,scale:finite,beginPath(){},fill(){},lineTo:finite,globalAlpha:1})
+glow=(...args)=>{finite(...args);stamps++}
+crest=finite
+const sample=Math.random
+Math.random=()=>{throw Error('rendering must not roll battle randomness')}
+for(const kind of ['slash','wave','trace']){
+ const f={kind,x:200,y:250,a:1.4,r:355,tilt:.22,span:3.1,length:112,col:gold,reverse:true,last:true,max:.8}
+ for(let k=0;k<=20;k++){
+  f.life=f.max*(1-k/20)
+  effectDraw(f);effectDraw({...f,kind:'embers',source:kind})
+ }
+}
+Math.random=sample
+assert.ok(stamps>100)
+`,
+);

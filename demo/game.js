@@ -251,7 +251,7 @@ function input(key) {
       ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
       : angle(p, nearest(p, 600) || { x: p.x + cos(p.a), y: p.y + sin(p.a) });
     effect("seal", p, 0.9, { col: red });
-    flash = 0.14;
+    flash = 0.075;
     shake = 8;
     sound(100, 1200, 0.8, 0.1, "triangle");
     sound(160, 34, 1, 0.18);
@@ -339,7 +339,18 @@ function spawn(k, a = rand() * T, r = 530) {
   mobs.push(e);
 }
 function effect(kind, o, life, opts = {}) {
-  fx.push({ kind, x: o.x, y: o.y, life, max: life, ...opts });
+  const item = { kind, x: o.x, y: o.y, life, max: life, ...opts };
+  fx.push(item);
+  if (kind === "slash" || kind === "wave" || kind === "trace") {
+    const duration = life + 0.33;
+    fx.push({
+      ...item,
+      kind: "embers",
+      source: kind,
+      life: duration,
+      max: duration,
+    });
+  }
 }
 function sparks(o, col, n) {
   for (let i = 0; i < n; i++) {
@@ -413,7 +424,7 @@ function hit(e, n, a, push = 12, water = false) {
       win = true;
       stopAt = clock + 1;
       shake = 14;
-      flash = 0.4;
+      flash = 0.19;
       sound(530, 38, 1, 0.15);
     }
   }
@@ -445,7 +456,7 @@ function hurt(n) {
   }
 }
 function slash(a, r, power, span, col) {
-  effect("slash", p, power > 60 ? 0.35 : 0.245, {
+  effect("slash", p, power > 60 ? 0.43 : 0.34, {
     a,
     r,
     span,
@@ -492,7 +503,7 @@ function attack(dt) {
       p.face = cos(a) > 0 ? -1 : 1;
       if (j === 0 || j === 2)
         effect("thread", p, 0.21, { a, d: dist(p, t), y: p.y - 38, col: gold });
-      effect("trace", t, 0.22, {
+      effect("trace", t, 0.28, {
         a: dir,
         col: j === 4 ? gold : red,
         y: t.y - size[t.k] * 0.42,
@@ -524,7 +535,7 @@ function attack(dt) {
       const i = p.pulses++,
         last = i === 5,
         a = p.aim;
-      effect("slash", p, last ? 0.52 : 0.32, {
+      effect("slash", p, last ? 0.59 : 0.38, {
         skill: true,
         a: a + i * 1.95,
         r: last ? 355 : 175 + i * 32,
@@ -546,7 +557,7 @@ function attack(dt) {
       steel(last);
       sound(620 + i * 110, 68, 0.22, 0.08, "triangle");
       if (last) {
-        flash = 0.11;
+        flash = 0.045;
         sound(92, 28, 0.36, 0.18);
       }
     }
@@ -1205,7 +1216,12 @@ function thorns(u) {
     c.lineTo(x + 12, 0);
     c.fillStyle = gradient(0, Y, 0, 0, "#ffd784", "#8b302d", "#180d26");
     c.fill();
-    line(x + j * 10, Y, x + 4, Y * 0.58, gold, 2);
+    line(x + j * 10, Y, x + 4, Y * 0.58, gold, 1.2);
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    glow(x + j * 10, Y, 23, 29, "#ff7324", 0.66 * h);
+    glow(x, -30, 29, 63, "#fe481e", 0.54 * h, 0.2 * j, true);
+    c.restore();
   }
 }
 
@@ -1233,7 +1249,7 @@ function enemy(e) {
     c.globalAlpha *=
       0.35 +
       0.65 * clamp((Math.abs(e.x - p.x) - w * 0.13) / (w * 0.26 + 15), 0, 1);
-  if (e.hit > 0.09) c.filter = "brightness(245%) saturate(50%)";
+  if (e.hit > 0.09) c.filter = "brightness(155%) saturate(85%)";
   drawRig(e, w, h, charge, lunge, recoil);
   c.restore();
   if (e.hp < life[k] && k !== 4) {
@@ -1349,6 +1365,318 @@ function crest(width, u, finisher, flip) {
   }
   c.restore();
 }
+// Soft particles are cached separately from the battle RNG. Each pass has
+// its own envelope so the hot edge vanishes before the surrounding haze.
+const brushes = new Map();
+function warmBrushes() {
+  for (const col of [
+    red,
+    ice,
+    gold,
+    white,
+    "#ff4316",
+    "#ff3214",
+    "#ff9929",
+    "#ffb665",
+    "#ff3e18",
+    "#ffac47",
+    "#ff5d22",
+    "#ff7e39",
+    "#ff3422",
+    "#ff5a15",
+    "#ff5221",
+    "#59eaff",
+    "#beffff",
+    "#ff7324",
+  ])
+    lightBrush(col, false);
+  for (const col of [
+    ice,
+    "#ff3214",
+    "#ff9929",
+    "#59eaff",
+    "#a40a27",
+    "#16638b",
+    "#ff3712",
+    "#fe481e",
+  ])
+    lightBrush(col, true);
+}
+function lightBrush(col, smoke) {
+  const key = col + (smoke ? "mist" : "light");
+  if (brushes.has(key)) return brushes.get(key);
+  const canvas = document.createElement("canvas"),
+    g = canvas.getContext("2d");
+  canvas.width = canvas.height = 128;
+  const image = g.createImageData(128, 128),
+    rgb = [1, 3, 5].map((i) => parseInt(col.slice(i, i + 2), 16));
+  for (let j = 0; j < 128; j++)
+    for (let i = 0; i < 128; i++) {
+      const x = (i - 63.5) / 64,
+        y = (j - 63.5) / 64,
+        d = x * x + y * y,
+        idx = 4 * (j * 128 + i);
+      let density = Math.max(0, 1 - d) ** 3;
+      if (smoke) {
+        const swirl = sin(4 * x + 3 * y) + 0.4 * cos(11 * x - 5 * y);
+        const q = 9 * y + swirl + sin(4 * x + 8 * y);
+        density *= clamp(
+          0.54 +
+            0.27 * sin(q) +
+            0.2 * sin(q * 2.4 + 7 * x) +
+            0.12 * cos(q * 4.3 + x * 13),
+          0,
+          1,
+        );
+      }
+      image.data[idx] = rgb[0];
+      image.data[idx + 1] = rgb[1];
+      image.data[idx + 2] = rgb[2];
+      image.data[idx + 3] = 255 * density;
+    }
+  g.putImageData(image, 0, 0);
+  brushes.set(key, canvas);
+  return canvas;
+}
+function glow(x, y, rx, ry, col, amount, angle = 0, smoke = false) {
+  if (amount * c.globalAlpha < 0.008 || rx < 0.1 || ry < 0.1) return;
+  c.save();
+  c.translate(x, y);
+  if (angle) c.rotate(angle);
+  c.globalAlpha *= Math.min(1, amount);
+  c.drawImage(lightBrush(col, smoke), -rx, -ry, 2 * rx, 2 * ry);
+  c.restore();
+}
+function sparkSeed(i) {
+  const n = sin(i * 13.531 + 1.7) * 43758.11;
+  return n - Math.floor(n);
+}
+// Draw an irregular spine in world space. Normal vectors control transverse
+// displacement, allowing the same light model to follow arcs or a flying edge.
+function swordTrail(f, u) {
+  const arc = f.kind === "slash",
+    beam = f.kind === "wave",
+    trace = f.kind === "trace";
+  const cold = f.col === ice,
+    amber = f.col === gold;
+  const heat = cold ? "#59eaff" : amber ? "#ff9929" : "#ff3214",
+    rim = cold ? "#beffff" : "#ffb665";
+  const age = clamp(u, 0, 1),
+    r = 1 - age,
+    spread = 1 - Math.pow(1 - Math.min(1, u * 3.25), 3);
+  const width =
+    (beam ? (f.last ? 46 : 31) : arc ? (f.r > 190 ? 30 : 23) : 19) *
+    (0.32 + 0.68 * r);
+  const phase = f.x * 0.027 + f.y * 0.006 + f.a * 3;
+  c.rotate(f.a);
+  if (arc) {
+    c.scale(1, f.reverse ? -1 : 1);
+    c.transform(1, 0, f.tilt * 0.76, 1, 0, 0);
+  }
+  const end = arc
+    ? f.span * (0.05 + 0.95 * spread + 0.13 * u)
+    : beam
+      ? 535 * (0.16 + 0.84 * spread)
+      : f.length * (0.74 + 0.26 * spread);
+  const start = arc
+    ? f.span * (-1 + 0.98 * u * u)
+    : beam
+      ? end * u * u
+      : -f.length * (1 - 0.62 * u);
+  const count = arc ? Math.ceil(((end - start) * f.r) / 12) : beam ? 46 : 22;
+  const path = [];
+  for (let i = 0; i <= count; i++) {
+    const t = i / count,
+      z = start + (end - start) * t;
+    const wave = sin(t * 6.7 - u * 7 + phase),
+      amp = Math.max(0, sin(t * Math.PI)) ** 0.62;
+    const radius = arc
+      ? f.r * (0.72 + 0.24 * t + 0.09 * u) + wave * width * 0.13
+      : 0;
+    const x = arc ? cos(z) * radius : z;
+    const y = arc
+      ? sin(z) * radius
+      : beam
+        ? width * (wave * 0.64 + 0.22 * sin(t * 12 + u * 6)) + (t - 0.5) * 6
+        : 0;
+    const a = arc
+      ? z + 1.48
+      : beam
+        ? Math.atan2(width * 4.3 * cos(t * 6.7 - u * 7 + phase), end - start)
+        : 0;
+    path.push({ x, y, a, nx: -sin(a), ny: cos(a), amp, t });
+  }
+  const opacity =
+    (1 - u * u) ** 2 * (f.skill ? 0.76 : beam ? 0.82 : trace ? 0.78 : 0.93);
+  if (opacity < 0.012) return;
+  c.globalAlpha = opacity;
+  // Dense pigment underneath the light keeps it readable over pale terrain.
+  for (let j = 0; j <= count; j += 2) {
+    const { x, y, a, nx, ny, amp, t } = path[j],
+      flutter = 0.8 + 0.25 * sin(t * 18 - phase + u * 10);
+    glow(
+      x + nx * width * 0.34,
+      y + ny * width * 0.34,
+      48,
+      width * 1.9 * flutter,
+      cold ? "#16638b" : "#a40a27",
+      amp * 0.52,
+      a,
+      true,
+    );
+  }
+  c.globalCompositeOperation = "lighter";
+  for (let j = 0; j <= count; j += 2) {
+    const { x, y, a, nx, ny, amp, t } = path[j];
+    const d = width * (0.25 + sin(t * 17 + u * 9 + phase) * 0.25);
+    glow(x, y, 47, width * 2.7, heat, 0.24 * amp, a);
+    glow(
+      x + nx * d,
+      y + ny * d,
+      68,
+      width * (1.45 + u),
+      heat,
+      0.56 * amp,
+      a,
+      true,
+    );
+    glow(x, y, 32, width * 0.66, rim, 0.37 * amp * r, a);
+  }
+  // The bright heart shears into independently flowing, broken strands.
+  for (let j = 0; j < 19; j++) {
+    const major = j < 3,
+      seed = sparkSeed(j + phase),
+      offset = major ? 0 : (seed - 0.41) * 2.65;
+    const from = major ? 0 : Math.floor(count * sparkSeed(j + 5) * 0.65);
+    const to = major
+      ? count
+      : Math.min(
+          count,
+          from + Math.ceil(count * (0.15 + 0.61 * sparkSeed(j + 13))),
+        );
+    c.beginPath();
+    for (let side of [-1, 1])
+      for (let h = from; h <= to; h++) {
+        const i = side === -1 ? h : to + from - h,
+          { x, y, nx, ny, t, amp } = path[i];
+        const local = (i - from) / (to - from);
+        const curve = sin(
+          t * (7 + seed * 9) + phase + seed * 15 - u * (5 + seed * 4),
+        );
+        const w = major ? [0.36, 0.14, 0.05][j] : 0.009 + seed * 0.022;
+        const noise = sin(t * 32 + phase + seed * 40 + u * 10);
+        const mid = major
+          ? 0.047 * curve
+          : offset * (0.3 + 0.68 * curve) + 0.18 * noise + 0.6 * u * offset;
+        const d =
+          width *
+          amp *
+          (mid +
+            side *
+              w *
+              (0.8 + 0.15 * noise) *
+              Math.max(0, sin(local * Math.PI)) ** 0.44);
+        c.lineTo(x + nx * d, y + ny * d);
+      }
+    c.globalAlpha =
+      opacity *
+      (major ? [0.52, 0.75, 0.96][j] : 0.25 + seed * 0.53) *
+      (major ? r ** 0.55 : 1);
+    c.fillStyle = major ? [heat, rim, white][j] : j % 3 === 0 ? rim : heat;
+    c.fill();
+  }
+  c.globalAlpha = opacity;
+  const head = path[count];
+  glow(head.x, head.y, 68, 33, heat, 0.76 * r, head.a);
+  glow(head.x, head.y, 49, 8, rim, 0.87 * r, head.a);
+  if (beam) {
+    c.save();
+    c.translate(head.x - 12 * r, head.y);
+    c.rotate(head.a * 0.42);
+    c.globalCompositeOperation = "source-over";
+    c.globalAlpha *= 0.78;
+    crest(width * 0.72, u, f.last, cos(f.a) < 0);
+    c.restore();
+  }
+}
+// Keep the sparks in world space once the slash has passed their location.
+function drift(f, u) {
+  const elapsed = u * f.max,
+    arc = f.source === "slash",
+    wave = f.source === "wave";
+  const n = arc ? (f.skill ? 42 : 32) : wave ? 26 : 16;
+  c.globalCompositeOperation = "lighter";
+  const seed = f.x * 0.12 + f.y * 0.37 + f.a * 49;
+  for (let i = 0; i < n; i++) {
+    const t = sparkSeed(i + seed),
+      q = sparkSeed(i + 29 + seed),
+      z = sparkSeed(i + 42 + seed);
+    const age = elapsed - t * 0.125;
+    if (age < 0) continue;
+    const life = age / (0.21 + 0.48 * q);
+    if (life >= 1) continue;
+    const a = arc ? (2 * t - 1) * f.span : 0;
+    const rad = arc
+      ? f.r * (0.73 + 0.24 * t)
+      : wave
+        ? 506 * t
+        : (t * 2 - 1) * f.length;
+    let y = sin(a) * rad + (z - 0.5) * 24;
+    let x = cos(a) * rad + (f.tilt || 0) * y;
+    if (f.reverse) y = -y;
+    const dir = f.a + (f.reverse ? -a : a) + (z - 0.5) * 2.6;
+    const velocity = (1 - (1 - life) ** 2) * (0.36 + q) * 74;
+    const X = x * cos(f.a) - y * sin(f.a) + cos(dir) * velocity;
+    const Y =
+      x * sin(f.a) + y * cos(f.a) + sin(dir) * velocity - 45 * life * life;
+    c.globalAlpha = (1 - life) ** 1.2 * (0.67 + 0.33 * cos(z * 44 + age * 23));
+    glow(
+      X,
+      Y,
+      10 + 9 * q,
+      7 + 3 * q,
+      f.col === ice ? ice : "#ff4316",
+      0.58,
+      dir,
+    );
+    glow(
+      X,
+      Y,
+      2 + 12 * (1 - life) ** 4,
+      1 + q * 2,
+      f.col === ice ? white : gold,
+      1,
+      dir,
+    );
+  }
+}
+function impact(f, u) {
+  const r = 1 - u,
+    fade = r * r * 0.78,
+    w = Math.sqrt(f.weight) * 0.88;
+  c.rotate(f.a);
+  c.globalCompositeOperation = "lighter";
+  c.globalAlpha = fade;
+  glow(0, 0, 106 * w, 76 * w, "#ff3e18", 0.66);
+  glow(0, 0, 63 * w, 41 * w, "#ffac47", 0.96);
+  glow(0, 0, 116 * w, 6 * w, white, 1);
+  glow(0, 0, 8 * w, 54 * w, white, 0.84);
+  glow(0, 0, 23 * w, 23 * w, white, 1);
+  for (let j = 0; j < 15; j++) {
+    const a = sparkSeed(j) * T,
+      rad = (8 + sparkSeed(j + 17) * 80) * (1 - r ** 3) * w;
+    glow(
+      cos(a) * rad,
+      sin(a) * rad,
+      4 + 15 * r,
+      2.6 * r + 0.5,
+      j % 2 ? gold : white,
+      0.78 * (1 - r ** 6),
+      a,
+    );
+  }
+}
+
 function effectDraw(f) {
   let r = f.life / f.max,
     u = 1 - r;
@@ -1363,6 +1691,8 @@ function effectDraw(f) {
       break;
     case "ghost":
       c.globalAlpha = r * 0.48;
+      c.globalCompositeOperation = "lighter";
+      glow(0, -40, 63, 88, ice, 0.46);
       frame("step1", 4, f.face, 0, 0);
       break;
     case "foot":
@@ -1370,7 +1700,9 @@ function effectDraw(f) {
       ellipse(f.dx, 0, 4 + u * 17, 2 + u * 5, ice, 1.4 * r);
       break;
     case "spark":
-      line(0, 0, f.vx * 0.04, f.vy * 0.04, f.col, 2 * r + 1);
+      c.globalCompositeOperation = "lighter";
+      glow(0, 0, 6 + 12 * r, 3 * r + 1, f.col, r, Math.atan2(f.vy, f.vx));
+      glow(0, 0, 3, 2, white, r);
       break;
     case "label":
       c.shadowBlur = 5;
@@ -1378,8 +1710,20 @@ function effectDraw(f) {
       text(f.str, 0, -u * 54, 16 + 5 * r, f.col, "center", 800);
       break;
     case "ring":
-      ellipse(0, 0, f.r * (1 - 0.4 * r), f.r * (1 - 0.4 * r), "#ff452850");
-      ellipse(0, 0, f.r, f.r, f.col, 8 * r);
+      c.globalCompositeOperation = "lighter";
+      for (let j = 0; j < 36; j++) {
+        let a = (T * j) / 36,
+          d = f.r * (1 - 0.52 * r * r);
+        glow(
+          cos(a) * d,
+          sin(a) * d,
+          f.r * 0.37,
+          13 + u * 21,
+          "#ff5221",
+          0.38 * r,
+          a + T / 4,
+        );
+      }
       break;
     case "thread": {
       c.rotate(f.a);
@@ -1418,18 +1762,30 @@ function effectDraw(f) {
       }
       break;
     }
-    case "wake":
+    case "wake": {
+      c.translate(0, -31);
       c.rotate(f.a);
-      for (let j = -3; j <= 3; j++) {
-        let x = 140 * u + sin(j * 12) * 34,
-          y = j * 7 - 23 * cos(f.a);
-        line(x, y, x + 112 * r, y * 0.82, j % 2 ? ice : white, 1.7 * r);
+      c.globalCompositeOperation = "lighter";
+      const end = 204 * (1 - r ** 3);
+      for (let j = 0; j < 14; j++) {
+        const d = sparkSeed(j + 53),
+          x = end * (0.3 + 0.67 * d),
+          y = (sparkSeed(j) - 0.5) * 58;
+        glow(x, y, 46 + 55 * d, 16, ice, 0.21 * r, 0, true);
+        glow(x, y, 62, 1 + 2 * d, "#cbffff", 0.74 * r, 0.06 * sin(j));
       }
       break;
+    }
     case "seal": {
       c.scale(1, 0.64);
       c.rotate(u * 1.5);
       const R = (f.col === ice ? 109 : 80) * (1 + 0.6 * u);
+      c.globalCompositeOperation = "lighter";
+      c.globalAlpha *= 0.7;
+      for (let i = 0; i < 25; i++) {
+        const a = (i * T) / 25;
+        glow(cos(a) * R, sin(a) * R, 45, 17, f.col, 0.28, a + T / 4, true);
+      }
       for (let j = 0; j < 8; j++) {
         c.rotate(T / 8);
         c.beginPath();
@@ -1443,138 +1799,17 @@ function effectDraw(f) {
       }
       break;
     }
-    case "contact": {
-      c.rotate(f.a);
-      c.globalCompositeOperation = "lighter";
-      const w = f.weight * (0.55 + u) * r;
-      const glow = c.createRadialGradient(0, 0, 0, 0, 0, 52 * w);
-      glow.addColorStop(0, "#ffefaf");
-      glow.addColorStop(0.28, "#ff79308c");
-      glow.addColorStop(1, "#ff200000");
-      box(-55 * w, -55 * w, 110 * w, 110 * w, glow);
-      for (let j = 0; j < 8; j++) {
-        c.rotate(T / 8);
-        const d = (j % 4 === 0 ? 104 : j % 2 ? 26 : 52) * w;
-        c.fillStyle = j % 2 ? f.col : white;
-        c.beginPath();
-        c.moveTo(0, -5 * w);
-        c.lineTo(d, 0);
-        c.lineTo(0, 5 * w);
-        c.fill();
-      }
+    case "embers":
+      drift(f, u);
       break;
-    }
+    case "contact":
+      impact(f, u);
+      break;
     case "trace":
-    case "wave": {
-      c.rotate(f.a);
-      let wave = f.kind === "wave",
-        L = wave ? 535 : f.length;
-      if (!wave) c.translate(-L, 0);
-      const end = wave ? L * (0.55 + 0.45 * Math.min(1, u * 4)) : L * 2,
-        start = end * u * u;
-      const width = (wave ? (f.last ? 40 : 23) : 20) * r;
-      for (let j = 0; j < 7; j++) {
-        let off = j < 3 ? 0 : sin(j * 17) * width * 1.4;
-        const path = (v, side) => {
-          let bend = sin(v * Math.PI),
-            spine = wave ? sin(v * 6.28 - u * 5) * width * 0.6 : 0;
-          c.lineTo(
-            start + (end - start) * v,
-            spine +
-              bend *
-                (off +
-                  side *
-                    width *
-                    [1, 0.55, 0.13, 0.033, 0.074, 0.042, 0.023][j]),
-          );
-        };
-        c.beginPath();
-        for (let i = 0; i <= 32; i++) path(i / 32, 1);
-        for (let i = 32; i >= 0; i--) path(i / 32, -1);
-        c.fillStyle = [
-          "#3e071b99",
-          f.col,
-          "#fffbe1",
-          "#ffcea2",
-          red,
-          gold,
-          white,
-        ][j];
-        c.fill();
-      }
-      if (wave) {
-        c.translate(end - 21 * r, sin(-u * 5) * width * 0.6);
-        crest(width, u, f.last, cos(f.a) < 0);
-      }
+    case "wave":
+    case "slash":
+      swordTrail(f, u);
       break;
-    }
-    case "slash": {
-      c.rotate(f.a);
-      c.scale(1, f.reverse ? -1 : 1);
-      c.transform(1, 0, f.tilt, 1, 0, 0);
-      const end = f.span * (0.18 + 0.82 * Math.min(1, u * 5)),
-        begin = f.span * (-1 + 1.96 * u * u);
-      const radius = f.r * (0.92 + 0.12 * u),
-        heavy = f.r > 190;
-      if (!f.skill) {
-        const a = end * 0.62;
-        c.beginPath();
-        c.moveTo(20, -8);
-        c.quadraticCurveTo(
-          radius * 0.62,
-          -radius * 0.23,
-          cos(a) * radius,
-          sin(a) * radius,
-        );
-        c.quadraticCurveTo(radius * 0.61, radius * 0.2, 20, 5);
-        c.fillStyle = gradient(
-          15,
-          0,
-          radius,
-          0,
-          "#ffcf8b00",
-          "#ff8c4855",
-          "#ff3e2410",
-        );
-        c.fill();
-      }
-      for (const [offset, width, col] of [
-        [-9, heavy ? 56 : 39, "#43082085"],
-        [0, heavy ? 34 : 24, "#ce142fcc"],
-        [1, 17, f.col],
-        [2, 5, "#fff8ce"],
-        [9, 1.7, gold],
-        [-35, 2, red],
-      ]) {
-        c.beginPath();
-        for (let side of [0, 1])
-          for (let j = 0; j <= 40; j++) {
-            const v = side ? 1 - j / 40 : j / 40,
-              a = begin + (end - begin) * v;
-            const d =
-              radius * (0.72 + 0.28 * v) +
-              (offset - side * width) *
-                Math.sqrt(Math.max(0, sin(v * Math.PI))) *
-                r;
-            c.lineTo(cos(a) * d, sin(a) * d);
-          }
-        c.fillStyle = col;
-        c.fill();
-      }
-      for (let j = 0; j < 33; j++) {
-        const a = begin + (end - begin) * (j / 33),
-          d = radius * (0.73 + (0.25 * j) / 33) + sin(j * 456) * 24;
-        line(
-          cos(a) * d,
-          sin(a) * d,
-          cos(a + 0.078) * d,
-          sin(a + 0.078) * d,
-          j % 3 ? gold : red,
-          1.4 * r,
-        );
-      }
-      break;
-    }
   }
   c.restore();
 }
@@ -1585,6 +1820,16 @@ function world() {
   box(0, 0, 2379, 1488, "#0d173326");
   if (p.cast || p.rush) box(cam.x, cam.y, 1280, 720, "#1209235c");
   flow();
+  c.save();
+  c.globalCompositeOperation = "lighter";
+  for (let f of fx) {
+    const ratio = f.life / f.max;
+    if (f.kind === "contact")
+      glow(f.x, f.y + 37, 103, 30, "#ff5d22", 0.49 * ratio);
+    if (f.kind === "wave" || f.kind === "slash")
+      glow(f.x, f.y + 44, 182, 54, f.col, 0.15 * ratio);
+  }
+  c.restore();
   for (let e of mobs) telegraph(e);
   rootWarnings();
   if (mouse && mode === "play") {
@@ -1634,23 +1879,25 @@ function world() {
       c.lineWidth = 3;
       c.stroke();
     }
+  // Overdraw projectile cores after the sword trails so incoming fire stays legible.
   for (let s of shots) {
-    line(
-      s.x,
-      s.y - 23,
-      s.x - cos(s.a) * 30,
-      s.y - 23 - sin(s.a) * 30,
-      "#ff5a357e",
-      5,
-    );
-    ellipse(s.x, s.y - 23, 15, 15, "#ff301c5a");
-    ellipse(s.x, s.y - 23, 9, 9, "#ae1d0b");
-    ellipse(s.x, s.y - 23, 6, 6, gold);
+    c.save();
+    c.translate(s.x, s.y - 23);
+    c.rotate(s.a);
+    c.globalCompositeOperation = "lighter";
+    glow(-19, 0, 43, 12, "#ff3712", 0.78, 0, true);
+    glow(-13, 0, 29, 4, "#ff7e39", 0.91);
+    glow(0, 0, 30, 30, "#ff3422", 0.62);
+    c.restore();
   }
-
   for (let f of fx)
     if (!["ghost", "seal", "wake", "echo", "defeat", "label"].includes(f.kind))
       effectDraw(f);
+  for (let s of shots) {
+    ellipse(s.x, s.y - 23, 9, 9, "#9e160e");
+    glow(s.x, s.y - 23, 13, 13, "#ff5a15", 1);
+    ellipse(s.x, s.y - 23, 4.7, 4.7, "#ffdf8b");
+  }
   for (let f of fx) if (f.kind === "label") effectDraw(f);
   c.restore();
   if (flash > 0) box(0, 0, 1280, 720, "rgba(255,236,195," + flash + ")");
@@ -1789,7 +2036,7 @@ function title() {
   text("开始作战", 99, 581, 24);
   text("ENTER   →", 376, 580, 16, white, "right");
   text("WASD  移动      空格  闪避      Q  绝影      E  破流", 77, 656, 17);
-  text("F11   全屏     /     v0.5", 1220, 656, 15, white, "right");
+  text("F11   全屏     /     v0.6", 1220, 656, 15, white, "right");
 }
 function draw() {
   if (mode === "load") {
@@ -1872,4 +2119,7 @@ Promise.all(
         k + ".webp");
     await im.decode();
   }),
-).then(() => (mode = "title"));
+).then(() => {
+  if (document.createElement) warmBrushes();
+  mode = "title";
+});
