@@ -1,0 +1,43 @@
+{
+  "name": "blackflow-blade",
+  "version": "0.3.0",
+  "private": true,
+  "description": "深渊幸存者 · 黑流树海",
+  "main": "desktop.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "dist:win": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "build": {
+    "appId": "com.blackflow.blade",
+    "productName": "BlackflowBlade",
+    "artifactName": "BlackflowBlade.exe",
+    "files": [
+      "desktop.cjs",
+      "game.js",
+      "style.css",
+      "assets/**",
+      "index.html"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": "portable",
+      "icon": "assets/game.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "requestExecutionLevel": "user"
+    },
+    "compression": "normal"
+  }
+}
