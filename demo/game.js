@@ -108,6 +108,19 @@ function sound(a, b, len = 0.15, vol = 0.055, type = "sine") {
   o.start();
   o.stop(t + len);
 }
+let loadout = 0;
+const names = ["全技能试用", "赤霄·奔夜", "赤霄·绝影-驰", "赤霄·天喟"];
+const equipped = (n) => !loadout || loadout === n;
+const chaseStep = 0.098,
+  chaseTime = 1.15;
+const releaseTime = 0.46,
+  boostTime = 6;
+const empowered = cuts.map((cut, i) => ({
+  ...cut,
+  reach: [224, 236, 278][i],
+  damage: [66, 73, 132][i],
+  stop: [0.05, 0.035, 0.095][i],
+}));
 function start() {
   mode = "play";
   K.clear();
@@ -119,12 +132,16 @@ function start() {
     y: 670,
     hp: 100,
     qcd: 0,
+    night: 0,
+    follow: [],
     rush: 0,
     recoil: 0,
     streak: 0,
     until: 0,
     counter: false,
     sp: 35,
+    boost: 0,
+    hot: false,
     inv: 0,
     dash: 0,
     cd: 0,
@@ -144,6 +161,7 @@ function start() {
   cam = { x: 560, y: 260 };
   mobs = [];
   fx = [];
+  dragons = [];
   shots = [];
   clock = freeze = shake = combo = kills = flash = 0;
   flood = -1;
@@ -154,6 +172,10 @@ function start() {
 }
 function input(key) {
   if (mode === "load") return;
+  if (mode === "title" && /^Digit[0-3]$/.test(key)) {
+    loadout = Number(key.at(-1));
+    return;
+  }
   audio ??= new AudioContext();
   audio.resume();
   if (key === "KeyM") {
@@ -183,6 +205,8 @@ function input(key) {
   }
   if (mode !== "play") return;
   K.add(key);
+  if ((key === "KeyQ" && !equipped(2)) || (key === "KeyE" && !equipped(3)))
+    return;
   if (["KeyQ", "KeyE", "Space"].includes(key)) {
     const remain = Math.max(
       p.rush,
@@ -204,15 +228,24 @@ function input(key) {
     p.counter = false;
     p.skill = clock;
     Object.assign(p, {
-      rush: 0.68,
+      rush: chaseTime,
+      limit: 10,
+      span: chaseTime,
       qcd: 7,
-      inv: 0.82,
+      inv: chaseTime + 0.12,
       atk: 0,
       pending: false,
       focus: target,
+      anchor: { x: target.x, y: target.y },
       strikes: 0,
     });
-    effect("seal", target, 0.56, { col: gold });
+    const dest = { x: target.x, y: target.y - size[target.k] * 0.42 },
+      origin = { x: p.x, y: p.y - 38 };
+    effect("thread", origin, 0.19, {
+      a: angle(origin, dest),
+      d: dist(origin, dest),
+      col: red,
+    });
     sound(240, 1320, 0.25);
   }
   if (key === "Space" && !p.cd && !p.cast && !p.rush) {
@@ -223,6 +256,10 @@ function input(key) {
     p.cd = 1.25;
     p.dash = 0.17;
     p.fast = 0.58;
+    if (equipped(1)) {
+      p.night = 1.12;
+      effect("ribbon", p, 0.34, { a: p.dir, reach: 192, col: ice });
+    }
     p.brake = 0;
     p.inv = 0.32;
     p.parry = true;
@@ -231,7 +268,7 @@ function input(key) {
     effect("wake", p, 0.32, { a: p.dir, col: ice });
     sound(530, 45, 0.25, 0.06, "triangle");
   }
-  if (key === "KeyE" && p.sp >= 100 && !p.cast && !p.rush) {
+  if (key === "KeyE" && p.sp >= 100 && !p.boost && !p.cast && !p.rush) {
     p.sp = 0;
     p.skill = clock;
     p.cast = 0.95;
@@ -239,6 +276,9 @@ function input(key) {
     p.dash = 0;
     p.counter = false;
     p.pulses = 0;
+    p.hot = false;
+    combo = 0;
+    p.chain = 0;
     p.pending = false;
     p.atk = 0;
     p.aim = mouse
@@ -335,7 +375,12 @@ function spawn(k, a = rand() * T, r = 530) {
 function effect(kind, o, life, opts = {}) {
   const item = { kind, x: o.x, y: o.y, life, max: life, ...opts };
   fx.push(item);
-  if (kind === "slash" || kind === "wave" || kind === "trace") {
+  if (
+    kind === "blade" ||
+    kind === "slash" ||
+    kind === "wave" ||
+    kind === "trace"
+  ) {
     const duration = life + 0.33;
     fx.push({
       ...item,
@@ -404,7 +449,7 @@ function hit(e, n, a, push = 12, water = false) {
     p.until = clock + 1.72;
     effect("contact", e, n >= 70 ? 0.27 : 0.18, {
       a: a + (p.cut === 1 ? -0.75 : 0.65),
-      weight: n >= 70 ? 1.55 : 1,
+      weight: p.rush ? 0.52 : n >= 70 ? 1.55 : 1,
       col: n >= 70 ? gold : "#ff7441",
       y: e.y - size[e.k] * 0.43,
     });
@@ -465,15 +510,32 @@ function hurt(n) {
   }
 }
 function slash(a, r, power, span, col) {
-  effect("slash", p, power > 60 ? 0.43 : 0.34, {
-    a,
-    r,
-    span,
-    col,
-    y: p.y - 43,
-    reverse: (p.cut === 1) !== (p.face === 1),
-    tilt: [-0.16, 0.52, -0.6][p.cut],
-  });
+  const hot = p.hot && col !== ice;
+  effect(
+    col === ice ? "slash" : "blade",
+    p,
+    hot ? 0.46 : power > 60 ? 0.36 : 0.29,
+    {
+      hot,
+      a,
+      r,
+      span,
+      col,
+      y: p.y - 43,
+      reverse: (p.cut === 1) !== (p.face === 1),
+      tilt: [0.06, 0.54, -0.18][p.cut],
+      basic: col === ice ? undefined : p.cut,
+    },
+  );
+  if (hot && p.cut === 2) effect("seal", p, 0.4, { col: gold });
+  if (p.cut === 2 && col !== ice && !hot)
+    effect("ribbon", p, 0.23, {
+      a,
+      reach: r,
+      col: gold,
+      y: p.y - 43,
+      beam: true,
+    });
   sound(440 + (combo % 3) * 80, 46, 0.18, 0.065, "triangle");
   let landed = false;
   for (let e of mobs)
@@ -486,10 +548,17 @@ function slash(a, r, power, span, col) {
       const delta = angle(p, e) - a;
       const direction = a + 0.78 * Math.atan2(sin(delta), cos(delta));
       hit(e, power, direction, p.cut === 2 ? 47 : 17);
+      if (p.night && e.hp > 0)
+        p.follow.push({
+          e,
+          direction,
+          delay: 0.096,
+          damage: Math.ceil(power * 0.55),
+        });
       landed = true;
     }
   if (landed) {
-    freeze = cuts[p.cut].stop;
+    freeze = (hot ? empowered : cuts)[p.cut].stop;
     steel(power > 60);
     if (power > 60) sound(89, 26, 0.28, 0.16, "triangle");
     shake = power > 60 ? 6 : 2.2;
@@ -498,35 +567,75 @@ function slash(a, r, power, span, col) {
   }
 }
 function attack(dt) {
+  advanceDragons(dt);
+  if (p.boost > 0) {
+    p.boost = Math.max(0, p.boost - dt);
+    if (!p.boost) combo = 0;
+  }
   p.atk = Math.max(0, p.atk - dt);
+  for (let j = p.follow.length - 1; j >= 0; j--) {
+    const strike = p.follow[j];
+    if ((strike.delay -= dt) > 0) continue;
+    p.follow.splice(j, 1);
+    const { e, direction, damage } = strike;
+    if (e.hp <= 0) continue;
+    effect("trace", e, 0.23, {
+      a: direction - 0.88,
+      col: ice,
+      length: 105,
+      y: e.y - size[e.k] * 0.43,
+    });
+    hit(e, damage, direction, 5);
+    sound(970, 220, 0.12, 0.03);
+  }
   if (p.rush > 0) {
     p.rush = Math.max(0, p.rush - dt);
-    if (p.strikes < 5 && 0.68 - p.rush >= p.strikes * 0.128) {
+    if (
+      p.strikes < p.limit &&
+      p.span - p.rush >= 0.068 + p.strikes * chaseStep
+    ) {
       let t = p.focus;
       if (t.hp <= 0 || dist(t, p) > 480)
         t = p.focus = nearest(t, 250) || nearest(p, 398);
       if (!t || dist(t, p) > 480) {
         p.rush = 0;
+        p.inv = Math.min(p.inv, 0.14);
         return;
       }
       const j = p.strikes++,
         a = angle(p, t),
-        dir = a + (j % 2 ? -0.74 : 0.74);
+        dir = a + (j % 2 ? -0.84 : 0.84) + 0.24 * sin(j * 2),
+        final = j === p.limit - 1;
       p.a = a;
       p.face = cos(a) > 0 ? -1 : 1;
-      if (j === 0 || j === 2)
-        effect("thread", p, 0.21, { a, d: dist(p, t), y: p.y - 38, col: gold });
-      effect("trace", t, 0.28, {
-        a: dir,
-        col: j === 4 ? gold : red,
+      if (j && t !== p.lastTarget) {
+        const from = p.lastTarget;
+        const origin = { x: from.x, y: from.y - size[from.k] * 0.42 };
+        const dest = { x: t.x, y: t.y - size[t.k] * 0.42 };
+        effect("thread", origin, 0.21, {
+          a: angle(origin, dest),
+          d: dist(origin, dest),
+          col: red,
+        });
+      }
+      p.lastTarget = t;
+      p.anchor = { x: t.x, y: t.y, k: t.k };
+      hit(t, final ? 36 : 12, dir, 3);
+      if (t.hp <= 0 && p.limit < 15 && (nearest(t, 250) || nearest(p, 398))) {
+        p.limit++;
+        p.span += chaseStep;
+        p.rush += chaseStep;
+        p.inv += chaseStep;
+      }
+      const finish = final && p.strikes === p.limit;
+      effect("hunt", t, finish ? 0.39 : 0.174, {
+        j,
+        last: finish,
         y: t.y - size[t.k] * 0.42,
-        length: 112,
       });
-      effect("echo", t, 0.19, { a: dir, face: cos(dir) > 0 ? -1 : 1 });
-      hit(t, j === 4 ? 51 : 22, dir, 6);
-      steel(j === 4);
-      shake = j === 4 ? 5 : 1.5;
-      if (j === 4) freeze = 0.046;
+      steel(final);
+      shake = final ? 5 : 1;
+      if (final) freeze = 0.046;
     }
     return;
   }
@@ -543,42 +652,43 @@ function attack(dt) {
       -dt * 6,
       dt * 6,
     );
+    if (!p.pulses) {
+      const first = seekDragon(p, 57 + flight * dragonSpeed);
+      if (first) p.aim = angle(p, first);
+    }
     p.face = cos(p.aim) > 0 ? -1 : 1;
-    if (p.pulses < 6 && 0.95 - p.cast >= 0.08 + p.pulses * 0.146) {
-      const i = p.pulses++,
-        last = i === 5,
-        a = p.aim;
-      effect("slash", p, last ? 0.59 : 0.38, {
+    if (!p.pulses && 0.95 - p.cast >= releaseTime) {
+      p.pulses = 1;
+      const shot = launchDragon(p, p.aim);
+      dragons.push(shot);
+      advanceDragon(shot, 0.95 - p.cast - releaseTime);
+      effect("slash", p, 0.48, {
         skill: true,
-        a: a + i * 1.95,
-        r: last ? 355 : 175 + i * 32,
-        span: last ? 3.1 : 2.1,
-        col: i % 2 ? gold : red,
-        y: p.y - 35,
-        reverse: i % 2,
-        tilt: i % 2 ? 0.22 : -0.22,
+        a: p.aim,
+        r: 216,
+        span: 2.35,
+        col: gold,
+        y: p.y - 37,
+        tilt: -0.12,
       });
-      effect("wave", p, 0.4, { a, col: last ? gold : red, y: p.y - 36, last });
-      for (let e of mobs) {
-        let d = dist(p, e),
-          dir = angle(p, e),
-          aimed = d < 535 && cos(dir - a) > 0.922;
-        if (d < 352 || aimed)
-          hit(e, (last ? 88 : 31) + (aimed ? 14 : 0), dir, last ? 60 : 0);
-      }
-      shake = last ? 8 : 2;
-      steel(last);
-      sound(620 + i * 110, 68, 0.22, 0.08, "triangle");
-      if (last) {
-        flash = 0.045;
-        sound(92, 28, 0.36, 0.18);
-      }
+      for (const e of mobs) if (dist(e, p) < 216) hit(e, 65, angle(p, e), 46);
+      freeze = 0.082;
+      shake = 9;
+      flash = 0.052;
+      steel(true);
+      sound(97, 24, 0.56, 0.2, "triangle");
+    }
+    if (!p.cast) {
+      p.boost = boostTime;
+      combo = 0;
+      label(p, "赤霄 · 强化", gold);
     }
     return;
   }
   if (p.dash > 0) return;
   if (p.counter) {
     p.counter = false;
+    p.hot = false;
     let target = nearest(p, 300);
     if (target) {
       p.a = angle(p, target);
@@ -591,21 +701,24 @@ function attack(dt) {
     return;
   }
   if (!p.atk) {
-    let target = nearest(p, 230);
-    if (mouse || (target && dist(target, p) < 154 + size[target.k] * 0.24)) {
+    if (clock > p.chain) combo = 0;
+    const range = p.boost ? empowered[combo % 3].reach - 10 : 154;
+    let target = nearest(p, range + 65);
+    if (mouse || (target && dist(target, p) < range + size[target.k] * 0.24)) {
       p.track = mouse ? null : target;
       p.a = mouse
         ? angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse)
         : angle(p, target);
       p.face = cos(p.a) > 0 ? -1 : 1;
       if (clock > p.chain) combo = 0;
+      p.hot = p.boost > 0;
       p.cut = combo++ % 3;
       p.atk = cuts[p.cut].duration;
       p.pending = true;
       p.chain = clock + p.atk + 0.55;
     }
   }
-  const cut = cuts[p.cut];
+  const cut = (p.hot ? empowered : cuts)[p.cut];
   if (p.pending) {
     if (mouse) {
       p.a = angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse);
@@ -623,7 +736,7 @@ function attack(dt) {
       p.a,
       cut.reach,
       cut.damage,
-      p.cut === 2 ? 1.87 : 1.36,
+      p.hot ? [1.68, 1.72, 2.18][p.cut] : p.cut === 2 ? 1.87 : 1.36,
       p.cut === 2 ? gold : red,
     );
   }
@@ -650,6 +763,7 @@ function update(dt) {
     "dash",
     "cd",
     "qcd",
+    "night",
     "recoil",
     "brake",
     "guard",
@@ -951,46 +1065,450 @@ function makeActorRig() {
   return rig;
 }
 const rad = Math.PI / 180;
-// Time relative to contact, hips, compression, torso tilt, upper arm,
-// forearm, blade, lead foot, trailing foot, lift and fabric follow-through.
-const guardPose = [0, 0, 0, -4, -73, 23, 43, -53, 56, 0, 0];
-const lowGuard = [-9, 10, -7, -64, -9, -38, -72, 49, 0, 5];
-const highGuard = [0, 2, 5, -28, 52, 81, -60, 52, 0, -5];
+// Time relative to contact, hips, compression, torso tilt, wrist reach,
+// wrist height, blade, lead foot, trailing foot, lift and fabric follow-through.
+const guardPose = [0, 0, 0, -4, 52, -22, 46, -53, 56, 0, 0];
+// A final channel controls the blade's projected length during a waist turn.
+// Shared endpoints keep the wrist, lead foot and blade continuous across cuts.
+const drawn = [-16, 19, -10, 49, -32, -17, -85, 39, 0, 9, 0.78];
+const shoulderGuard = [-4, 5, 4, 48, 15, 73, -65, 52, 0, -4, 1];
+const readyCut = [...guardPose.slice(1), 1];
 const forms = [
   [
-    [-0.19, ...guardPose.slice(1)],
-    [-0.104, 12, 9, 8, -82, 52, 83, -61, 58, 12, 8],
-    [-0.059, 2, 5, 0, -52, 54, 95, -83, 58, 16, 4],
-    [0, -29, 17, -21, -14, 6, 1, -108, 55, 0, -21],
-    [0.077, -36, 22, -26, -36, -13, -49, -108, 50, 0, -31],
-    [0.17, -27, 19, -14, -62, -22, -60, -102, 45, 0, -8],
-    [0.29, -13, 13, -6, -66, -11, -44, -79, 50, 5, 7],
-    [0.37, ...lowGuard],
+    // 掠水: coil the sword across the waist, plant the foot before the edge passes.
+    [-0.19, ...readyCut],
+    [-0.13, 6, 10, 5, 48, -16, 34, -51, 59, 8, 9, 0.72],
+    [-0.075, 6, 19, 12, 41, -29, 19, -70, 61, 16, 14, 0.39],
+    [-0.039, -8, 16, -3, 62, -18, 15, -106, 60, 3, 1, 0.72],
+    [0, -36, 19, -19, 78, -10, 1, -111, 49, 0, -21, 1],
+    [0.046, -37, 22, -18, 63, -27, -19, -111, 37, 0, -32, 0.88],
+    [0.112, -30, 24, -13, 55, -29, -15, -108, 26, 0, -18, 0.49],
+    [0.222, -18, 17, -6, 39, -34, -4, -87, 28, 6, 3, 0.61],
+    [0.37, ...drawn],
   ],
   [
-    [-0.145, ...lowGuard],
-    [-0.071, 5, 17, -6, -93, -19, -63, -60, 54, 0, -7],
-    [-0.039, -9, 18, -15, -65, -16, -55, -67, 55, 8, 6],
-    [0, -23, 10, -14, -22, 2, -2, -83, 55, 0, 16],
-    [0.062, -26, -6, -6, 11, 33, 66, -83, 40, 0, 25],
-    [0.128, -20, -8, 1, 19, 50, 96, -82, 37, 0, 9],
-    [0.235, -7, 0, 3, -22, 52, 84, -69, 48, 3, -9],
-    [0.345, ...highGuard],
+    // 挑月: load the rear leg, then lift in a single arc as the hips rise.
+    [-0.145, ...drawn],
+    [-0.086, -15, 24, -17, 52, -39, -29, -85, 59, 0, 4, 0.87],
+    [-0.041, -12, 23, -16, 65, -36, -27, -92, 60, 5, -12, 1],
+    [0, -28, 9, -11, 78, -9, 3, -99, 46, 0, -4, 1],
+    [0.052, -16, -2, 4, 61, 24, 51, -99, 30, 0, 23, 1],
+    [0.115, 0, 0, 8, 48, 38, 89, -80, 32, 14, 26, 1],
+    [0.218, 6, 6, 6, 43, 25, 91, -65, 52, 0, 5, 0.92],
+    [0.345, ...shoulderGuard],
   ],
   [
-    [-0.26, ...highGuard],
-    [-0.157, 16, 19, 12, -15, 60, 104, -50, 65, 0, 12],
-    [-0.083, 9, -10, 7, 43, 84, 132, -79, 65, 26, 16],
-    [-0.046, -7, -4, -8, 32, 59, 99, -107, 64, 19, 2],
-    [0, -43, 24, -29, -11, 9, 2, -131, 55, 0, -32],
-    [0.085, -49, 34, -34, -47, -14, -62, -131, 48, 0, -38],
-    [0.196, -40, 32, -24, -65, -27, -78, -128, 41, 0, -9],
-    [0.32, -21, 18, -5, -93, -31, -48, -95, 40, 8, 13],
-    [0.51, ...guardPose.slice(1)],
+    // 贯虹: chamber at the ribs, drive off the trailing foot, finish low.
+    [-0.26, ...shoulderGuard],
+    [-0.179, 14, 11, 12, 43, -9, 43, -58, 64, 0, 11, 0.83],
+    [-0.102, 19, 18, 9, 47, -22, 12, -62, 69, 10, 16, 0.65],
+    [-0.061, 13, 21, 6, 50, -20, 9, -87, 69, 17, 10, 0.78],
+    [-0.027, -23, 26, -15, 60, -17, 2, -128, 58, 1, -11, 0.94],
+    [0, -57, 28, -31, 78, -7, 0, -141, 38, 0, -32, 1],
+    [0.066, -54, 25, -27, 74, -6, 3, -141, 27, 0, -42, 1],
+    [0.147, -48, 29, -23, 69, -19, -12, -141, 25, 0, -26, 1],
+    [0.266, -32, 19, -11, 46, -31, -17, -108, 28, 15, 8, 0.74],
+    [0.387, -6, 9, 1, 45, -14, 26, -61, 42, 7, 12, 0.92],
+    [0.51, ...readyCut],
   ],
 ];
+// Jueying: compact draw, passing cuts, rising finish and return.
+function pursuit(count) {
+  const keys = [
+    [0, ...guardPose.slice(1)],
+    [0.035, -15, 28, -22, 56, -28, -20, -81, 45, 12, -12],
+  ];
+  for (let j = 0; j < count; j++) {
+    const t = 0.068 + j * chaseStep,
+      up = j % 2 === 0;
+    keys.push([t, -32, 19, -23, 76, -9, up ? 7 : -7, -107, 42, 0, -22]);
+    if (j < count - 1)
+      keys.push([
+        t + chaseStep * 0.49,
+        ...(up
+          ? [-19, 12, -15, 71, 3, 49, -86, 37, 19, 14]
+          : [-24, 23, -21, 72, -21, -27, -96, 40, 9, -18]),
+      ]);
+    else
+      keys.push(
+        [t + 0.059, -28, -4, -5, 51, 38, 94, -98, 26, 0, 24],
+        [t + 0.126, -12, 16, -9, 49, -24, 3, -72, 36, 3, -9],
+      );
+  }
+  keys.push([chaseTime + (count - 10) * chaseStep, ...guardPose.slice(1)]);
+  return keys;
+}
+const chaseKeys = Array.from({ length: 6 }, (_, i) => pursuit(i + 10));
+const skyKeys = [
+  [0, ...guardPose.slice(1)],
+  [0.17, 9, 15, 8, 43, 18, 76, -66, 64, 5, 7],
+  [0.32, 19, 18, 15, 44, 43, 108, -78, 65, 22, 19],
+  [0.397, 8, 16, 6, 55, 47, 93, -106, 63, 15, 14],
+  [releaseTime, -54, 32, -31, 78, -8, 0, -139, 46, 0, -36],
+  [0.58, -57, 39, -33, 68, -31, -34, -139, 25, 0, -44],
+  [0.76, -31, 24, -14, 43, -31, -13, -105, 31, 9, 8],
+  [0.95, ...guardPose.slice(1)],
+];
+// Each follow-up starts at the previous wrist and foot positions.
+const deep = [-27, 27, -15, 56, -37, -31, -101, 28, 0, -8, 1];
+const raised = [-4, 2, 7, 46, 34, 92, -73, 48, 0, 12, 1];
+const blazing = [
+  [
+    [-0.19, ...readyCut],
+    [-0.12, 16, 11, 13, 47, 19, 79, -60, 60, 12, 11, 0.91],
+    [-0.048, -11, 13, -8, 67, 22, 54, -110, 58, 9, -6, 1],
+    [0, -45, 25, -28, 78, -9, 0, -125, 45, 0, -27, 1],
+    [0.076, -51, 34, -32, 63, -40, -36, -125, 30, 0, -40, 1],
+    [0.22, -32, 27, -21, 44, -38, -28, -106, 22, 9, 4, 0.8],
+    [0.37, ...deep],
+  ],
+  [
+    [-0.145, ...deep],
+    [-0.074, -7, 40, -22, 54, -42, -34, -101, 54, 0, -13, 0.72],
+    [0, -41, 15, -19, 78, -9, 1, -117, 43, 0, 3, 1],
+    [0.068, -24, -6, 5, 58, 42, 74, -105, 29, 0, 26, 1],
+    [0.164, 3, -8, 15, 41, 48, 109, -76, 41, 14, 18, 1],
+    [0.345, ...raised],
+  ],
+  [
+    [-0.26, ...raised],
+    [-0.18, 13, 13, 12, 44, 45, 96, -71, 56, 19, 15, 1],
+    [-0.09, 4, -13, 4, 48, 53, 107, -83, 58, 42, 21, 1],
+    [-0.033, -32, 5, -21, 68, 33, 63, -127, 50, 12, -9, 1],
+    [0, -57, 34, -33, 78, -9, 0, -142, 37, 0, -38, 1],
+    [0.071, -61, 43, -37, 65, -38, -38, -142, 27, 0, -47, 1],
+    [0.21, -46, 36, -26, 51, -43, -30, -138, 17, 0, -15, 0.89],
+    [0.38, -12, 16, -7, 41, -24, 9, -79, 28, 15, 15, 0.7],
+    [0.51, ...readyCut],
+  ],
+];
+function bladeWake(f, u) {
+  const r = 1 - u,
+    k = f.basic,
+    hot = f.hot;
+  c.rotate(f.a);
+  c.scale(
+    1,
+    (f.reverse ? -1 : 1) *
+      (hot ? [0.72, 0.86, 0.79][k] : [0.44, 0.76, 0.57][k]),
+  );
+  const limit = f.span,
+    start = -limit * (1 - u * u),
+    end = limit * (1 - 1.15 * r ** 9);
+  const sweep = (offset, w, tint) => {
+    c.beginPath();
+    for (const side of [-1, 1])
+      for (let j = 0; j <= 44; j++) {
+        const v = side < 0 ? j / 44 : 1 - j / 44,
+          theta = start + (end - start) * v;
+        const edge = f.r * (0.76 + 0.24 * v + 0.04 * u) + offset;
+        const radius = edge + side * w * Math.sin(Math.PI * v) * r;
+        c.lineTo(cos(theta) * radius, sin(theta) * radius);
+      }
+    c.closePath();
+    c.fillStyle = tint;
+    c.fill();
+  };
+  c.globalAlpha = r * r;
+  sweep(-8, hot ? 26 : 11, hot ? "#2c112dd9" : "#721734af");
+  sweep(
+    0,
+    hot ? 15 : 6,
+    gradient(0, -f.r, 0, f.r, "#a4173900", "#ec2e31", "#ff9146"),
+  );
+  sweep(4, hot ? 5 : 2.6, hot ? "#ffeab3" : "#ffd593");
+  if (hot) {
+    sweep(-29, 2.4, "#f76d43");
+    sweep(19, 1.5, "#ffc077");
+    for (let j = 1; j < 20; j++) {
+      const v = j / 20,
+        theta = start + (end - start) * v;
+      c.save();
+      c.rotate(theta);
+      c.translate(f.r * (0.76 + 0.24 * v + 0.04 * u), 0);
+      c.beginPath();
+      c.moveTo(-9, 0);
+      c.lineTo(-36, -26 * r);
+      c.lineTo(-22, -3);
+      c.lineTo(-31, 4);
+      c.closePath();
+      c.fillStyle = j % 3 ? "#e93728" : "#ffcb83";
+      c.fill();
+      c.restore();
+    }
+  }
+  c.globalCompositeOperation = "lighter";
+  glow(f.r * cos(end), f.r * sin(end), hot ? 55 : 26, 16, "#ff5831", 0.85, end);
+  for (let i = 0; i < (hot ? 24 : 9); i++) {
+    const a = start + (end - start) * sparkSeed(i),
+      d = f.r * (0.8 + 0.22 * sparkSeed(i + 2)) + (hot ? 80 : 36) * u;
+    line(
+      cos(a) * d,
+      sin(a) * d,
+      cos(a) * (d + 12 * r),
+      sin(a) * (d + 12 * r),
+      gold,
+      1.5,
+    );
+  }
+}
+function pursuitPoint(age, count, home, target) {
+  const end = 0.068 + (count - 1) * chaseStep;
+  const beat = clamp((age - 0.068) / chaseStep, -0.5, count - 1 + 0.5);
+  const smooth = (v) => {
+    v = clamp(v, 0, 1);
+    return v * v * (3 - 2 * v);
+  };
+  const travel = smooth(age / 0.062) * (1 - smooth((age - end - 0.04) / 0.16));
+  const arc = Math.PI * beat - 0.69;
+  const dx = sin(arc) * 83,
+    dy = sin(arc * 2) * 24 - 18 - 12 * cos(arc);
+  return {
+    x: home.x + (target.x + dx - home.x) * travel,
+    y: home.y + (target.y + dy - home.y) * travel,
+    face: cos(arc) >= 0 ? -1 : 1,
+  };
+}
+let dragons = [];
+const flight = 2.1,
+  dragonSpeed = 285;
+// Acquire from the dragon's position. Preserve a live lock until contact.
+function seekDragon(origin, remaining, touched) {
+  let best = null,
+    nearestDistance = Infinity;
+  for (const e of mobs) {
+    if (e.hp <= 0 || e.enter > 0 || touched?.has(e)) continue;
+    const range = dist(origin, e);
+    if (range < nearestDistance && range <= remaining + 32 + size[e.k] * 0.23) {
+      best = e;
+      nearestDistance = range;
+    }
+  }
+  return best;
+}
+function launchDragon(origin, a) {
+  const target = seekDragon(origin, 57 + flight * dragonSpeed);
+  if (target) a = angle(origin, target);
+  const offset = target ? Math.min(57, dist(origin, target)) : 57;
+  return {
+    x: origin.x + cos(a) * offset,
+    y: origin.y + sin(a) * offset,
+    a,
+    target,
+    age: 0,
+    touched: new Set(),
+  };
+}
+function advanceDragon(d, dt) {
+  // Split large frames so the next lock can be acquired mid-frame.
+  let left = Math.min(dt, Math.max(0, flight - d.age));
+  do {
+    const tick = Math.min(left, 1 / 120);
+    steerDragon(d, tick);
+    left -= tick;
+  } while (left > 1e-9);
+  if (d.age > flight - 1e-8) d.age = flight;
+}
+function steerDragon(d, dt) {
+  const step = dt * dragonSpeed;
+  if (
+    !d.target ||
+    d.target.hp <= 0 ||
+    d.target.enter > 0 ||
+    d.touched.has(d.target) ||
+    !mobs.includes(d.target)
+  )
+    d.target = seekDragon(d, (flight - d.age) * dragonSpeed, d.touched);
+  if (d.target) {
+    const delta = angle(d, d.target) - d.a;
+    const limit = dt * clamp(790 / Math.max(1, dist(d, d.target)), 5.9, 14);
+    d.a += clamp(Math.atan2(sin(delta), cos(delta)), -limit, limit);
+  }
+  const vx = cos(d.a),
+    vy = sin(d.a);
+  // Sweep the head's path even when a frame spans the entire target.
+  for (const e of mobs) {
+    if (e.hp <= 0 || e.enter > 0 || d.touched.has(e)) continue;
+    const dx = e.x - d.x,
+      dy = e.y - d.y;
+    const t = clamp(dx * vx + dy * vy, 0, step);
+    if (Math.hypot(dx - t * vx, dy - t * vy) > 32 + size[e.k] * 0.23) continue;
+    d.touched.add(e);
+    if (e === d.target) d.target = null;
+    hit(e, 108, d.a, 40);
+    shake = Math.max(shake, 5);
+    sound(103, 32, 0.25, 0.11, "triangle");
+    effect("trace", e, 0.19, {
+      a: d.a + 0.45,
+      col: gold,
+      length: 94,
+      y: e.y - size[e.k] * 0.42,
+    });
+  }
+  d.x += vx * step;
+  d.y += vy * step;
+  d.age += dt;
+}
+function advanceDragons(dt) {
+  for (let j = dragons.length - 1; j >= 0; j--) {
+    const d = dragons[j];
+    advanceDragon(d, dt);
+    if (d.age >= flight) dragons.splice(j, 1);
+  }
+}
+// The head stays on the collision line. The wake undulates behind it.
+const dragonInk = new Map();
+function drawDragon(d) {
+  if (d.target?.hp > 0) {
+    c.save();
+    c.translate(d.target.x, d.target.y - size[d.target.k] * 0.42);
+    c.rotate(d.age * 3);
+    c.globalAlpha = 0.82;
+    for (let i = 0; i < 3; i++) {
+      c.rotate(T / 3);
+      const r = 18 + size[d.target.k] * 0.16;
+      line(r + 7, -5, r, 0, gold, 2);
+      line(r, 0, r + 7, 5, red, 2);
+    }
+    c.restore();
+  }
+  const t = clamp(d.age / flight, 0, 1),
+    phase = t * T * 1.65;
+  const fade = clamp((1 - t) * 6, 0, 1),
+    bloom = clamp(t * 3.81, 0, 1);
+  const span = 42 + 168 * bloom * (0.42 + 0.58 * fade),
+    pulse = sin(phase);
+  c.save();
+  c.globalAlpha *= fade;
+  glow(d.x - 36 * cos(d.a), d.y - 36 * sin(d.a), 91, 14, "#ec4838", 0.24);
+  c.translate(d.x, d.y - 37);
+  c.rotate(d.a);
+  if (d.touched) {
+    const mass = 1 + 0.37 * Math.sqrt(bloom);
+    c.scale(mass, mass);
+    glow(-46, 0, 137, 46, red, 0.44);
+  }
+  c.scale(
+    0.38 + 0.62 * Math.sqrt(bloom),
+    (cos(d.a) < 0 ? -1 : 1) * (0.62 + 0.38 * Math.sqrt(bloom)),
+  );
+  const ink = (path, fill) => {
+    if (!dragonInk.has(path)) dragonInk.set(path, new Path2D(path));
+    c.fillStyle = fill;
+    c.fill(dragonInk.get(path));
+  };
+  glow(-21, 0, 88, 48, "#e52838", 0.44);
+  const spine = (u) =>
+    u * (24 * sin(phase - 8 * u) + 9 * sin(phase * 1.3 - 12 * u));
+  // Tapered ink washes, torn edges and thin highlights along one shared spine.
+  function stream(offset, width, color, lag = 0) {
+    c.beginPath();
+    for (const side of [-1, 1])
+      for (let j = 0; j <= 36; j++) {
+        const u = side < 0 ? j / 36 : 1 - j / 36;
+        const y =
+          spine(u) +
+          offset * (1 - u * 0.55) +
+          u * (lag * sin(phase * 2 - u * 9));
+        c.lineTo(
+          -16 - span * u,
+          y + side * width * (1 - u) ** 0.76 * (1 + 0.13 * sin(19 * u - phase)),
+        );
+      }
+    c.closePath();
+    c.fillStyle = color;
+    c.fill();
+  }
+  const wash = (a, b) => gradient(-span - 16, 0, -15, 0, a + "00", a, b);
+  stream(0, 23, wash("#69213f", "#af1932"), 6);
+  stream(0, 18, wash("#292039", "#100f29"));
+  stream(-12, 4, wash("#ed2943", "#ff6035"), -7);
+  stream(8, 5, wash("#591535", "#cf1e36"), 8);
+  stream(13, 1.1, wash("#ff4528", "#ffd1a0"), 8);
+  stream(-18, 1.25, wash("#ff6751", "#ffd99c"), -14);
+  for (let j = 0; j < 10; j++) {
+    const u = j / 11,
+      x = -16 - span * u,
+      y = spine(u),
+      w = 1 - u;
+    c.save();
+    c.translate(x, y);
+    c.scale(w, w);
+    c.rotate(0.27 * sin(phase - u * 8));
+    ink("M0 -9 Q-8 4 -25 3 L-14 7 Q-5 4 0 -9", "#59405a");
+    ink("M0 -9 Q-8 1 -18 1 Q-5 5 0 -9", "#d84740");
+    ink("M0 -12 Q-14 -14 -32 -32 L-22 -15 L-33 -16 Q-16 -6 0 -12", "#ba1c35");
+    ink("M-4 -13 L-31 -31 Q-22 -18 -4 -13", "#ff7949");
+    c.restore();
+  }
+  // Backward swept antlers, split mane, brow, open jaws and whiskers.
+  c.rotate(0.055 * pulse);
+  const vermilion = gradient(-65, -22, 27, 8, "#641638", "#db1931", "#ff7240");
+  const horn = gradient(-64, -45, -7, -10, "#fff1be", "#ed8654", "#a12a38");
+  ink("M-9 -12 Q-24 -39 -55 -46 L-39 -34 L-68 -38 L-31 -24 L-23 -10Z", horn);
+  ink(
+    "M-8 -13 L-43 -25 L-34 -26 Q-62 -27 -83 -43 Q-69 -21 -54 -16 L-82 -21 L-49 -4 L-72 6 L-32 9 L-55 31 L-12 16Z",
+    vermilion,
+  );
+  ink(
+    "M-2 -14 Q-23 -10 -52 -29 L-39 -15 L-66 -20 L-34 -4 L-53 7 L-29 5 L-41 20 L-12 10 L7 4Z",
+    "#22162e",
+  );
+  ink(
+    "M-17 -11 L-29 -31 L-25 -28 L-32 -46 L-20 -32 L-4 -22 L-11 -19 L4 -12Z",
+    horn,
+  );
+  ink(
+    "M-6 -16 L6 -14 L13 -6 L28 -5 L35 -10 L35 -1 L30 5 L13 4 L1 9 L19 13 L29 9 L23 18 L2 19 L-11 12 L-26 17 L-17 4 L-39 -7Z",
+    vermilion,
+  );
+  ink(
+    "M-7 -13 L7 -10 L12 -4 L29 -2 L34 -6 L30 2 L15 1 L-2 7 L-12 0 L-28 -6Z",
+    "#29142a",
+  );
+  ink("M-11 6 Q9 1 29 5 L11 5 L-1 9 L19 14 L25 12 L17 17Z", "#140f24");
+  ink("M-31 -17 L-11 -15 L9 -5 L-9 -8Z", "#ff9960");
+  ink("M-20 1 L-6 2 L-30 13 L-17 5 L-39 5Z", "#fa492d");
+  ink(
+    "M10 -5 L27 -5 L34 -9 L30 -4Z M24 3 L28 3 L24 10Z M9 5 L14 4 L10 9Z M12 15 L15 11 L16 15Z",
+    "#ffe3ab",
+  );
+  glow(0, -4, 21, 8, "#ff3921", 0.95);
+  ink("M-9 -8 L5 -4 L0 -2 L-5 -3Z", "#fffbd4");
+  for (const side of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(26, 0);
+    c.bezierCurveTo(47, side * 23, -1, side * (37 + 8 * pulse), -30, side * 25);
+    c.bezierCurveTo(
+      -57,
+      side * 14,
+      -76,
+      side * (49 - 12 * pulse),
+      -123,
+      side * 26,
+    );
+    c.strokeStyle = gradient(-120, 0, 30, 0, "#ed253500", "#fc4936", "#ffdd9f");
+    c.lineWidth = 1.2;
+    c.stroke();
+  }
+  c.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 23; i++) {
+    const u = (t * 1.9 + i * 0.618) % 1,
+      x = -span * u - 12;
+    const y = spine(u) + sin(i * 41 + phase) * u * 49;
+    line(
+      x,
+      y,
+      x - 11 * (1 - u),
+      y + sin(i) * 3,
+      i % 4 ? "#ff412799" : "#ffbb76",
+      1.6 * (1 - u) + 0.3,
+    );
+  }
+  c.restore();
+}
 function poseAt(k, t) {
-  const keys = forms[k];
+  const keys = Array.isArray(k) ? k : k >= 3 ? blazing[k - 3] : forms[k];
   let i = 1;
   while (i < keys.length - 1 && keys[i][0] < t) i++;
   const a = keys[i - 1],
@@ -1012,29 +1530,60 @@ function poseAt(k, t) {
   });
 }
 function armPose(k, t, aim) {
-  const [, x, d, lean, upper, lower, blade, front, rear, lift, sway] = poseAt(
-    k,
-    t,
-  );
-  const weight = Math.max(0, 1 - Math.abs(t / 0.144) ** 2) ** 2;
+  const [
+    ,
+    x,
+    d,
+    lean,
+    reach,
+    height,
+    blade,
+    front,
+    rear,
+    lift,
+    sway,
+    projection = 1,
+  ] = poseAt(k, t);
+  const weight = Array.isArray(k)
+    ? clamp(Math.min(t, k.at(-1)[0] - t) / 0.065, 0, 1)
+    : Math.max(0, 1 - Math.abs(t / 0.144) ** 2) ** 2;
   const tilt = Math.atan2(-sin(aim), Math.abs(cos(aim))) * weight;
   const waist = -122 + d * 0.82,
     angle = lean * rad;
-  const shoulderX = x + sin(angle) * 45 - 19,
-    shoulderY = waist - 45 * cos(angle);
-  const a = upper * rad + tilt * 0.52,
-    b = lower * rad + tilt * 0.81;
-  const elbowX = shoulderX - 36 * cos(a),
-    elbowY = shoulderY - 36 * sin(a);
-  const handX = elbowX - 48 * cos(b),
-    handY = elbowY - 48 * sin(b);
-  const swordAngle = blade * rad + tilt;
+  // The authored path is the wrist relative to the socket, in rig pixels.
+  // Rotate the path for aim, then solve the two fixed-length links elbow-down.
+  const u = 38,
+    v = 43;
+  const distance = clamp(Math.hypot(reach, height), 51, 78.8);
+  const direction = Math.atan2(height, reach) + tilt * 0.53;
+  const shoulderRoll = clamp((reach - 52) / 26, 0, 1);
+  const liftArm = clamp(height / 48, 0, 1);
+  const shoulderX = x + sin(angle) * 45 - 19 * cos(angle) - 8 * shoulderRoll,
+    shoulderY = waist - 45 * cos(angle) - 19 * sin(angle) - 6 * liftArm;
+  const a =
+    direction -
+    Math.acos((u * u + distance * distance - v * v) / (2 * u * distance));
+  const elbowX = shoulderX - u * cos(a),
+    elbowY = shoulderY - u * sin(a);
+  const wristX = shoulderX - distance * cos(direction),
+    wristY = shoulderY - distance * sin(direction);
+  const b = Math.atan2(elbowY - wristY, elbowX - wristX);
+  const bend = clamp(blade * rad + tilt - b, -29.8 * rad, 29.8 * rad);
+  const freeArm = (35 - 24 * shoulderRoll + 8 * liftArm) * rad - angle * 0.48;
+  const palm = b + 0.4 * bend;
+  const handX = wristX - 12 * cos(palm),
+    handY = wristY - 12 * sin(palm);
+  // Level the edge near the ground before applying camera foreshortening.
+  const floorPitch = -Math.asin(
+    clamp((-handY - 7 + Math.max(0, sin(aim)) * weight * 125) / 165, 0, 1),
+  );
+  const swordAngle = Math.min(b + 29.9 * rad, Math.max(b + bend, floorPitch));
   // A downward cut is foreshortened in the field camera. Keep its point above the floor except when striking towards the viewer.
   const length = clamp(
     (-handY - 4 + Math.max(0, sin(aim)) * weight * 125) /
       Math.max(0.05, -sin(swordAngle)),
     42,
-    192,
+    192 * projection,
   );
   return {
     x,
@@ -1050,6 +1599,11 @@ function armPose(k, t, aim) {
     elbowY,
     handX,
     handY,
+    wristX,
+    wristY,
+    freeArm,
+    forearm: b,
+    palm,
     blade: swordAngle,
     length,
     tipX: handX - length * cos(swordAngle),
@@ -1079,14 +1633,28 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
     c.lineCap = "round";
     line(x0, y0, x1, y1, base, width);
     c.restore();
-    part(name, a, b, x0, y0, theta, 1.08, clamp(stretch, 0.86, 1.38));
+    // The sleeve texture runs horizontally, unlike the boots.
+    if (name === "sleeve") part(name, a, b, x0, y0, theta, stretch, 1.08);
+    else part(name, a, b, x0, y0, theta, 1.08, clamp(stretch, 0.86, 1.38));
   }
+  const moving = walking && !Array.isArray(k);
+  const [mx, my] = moving ? axes() : [0, 0];
+  const along = mx || my ? cos(Math.atan2(my, mx) - aim) : 1;
+  const plant = Math.exp(-((t / 0.066) ** 2));
   function leg(front) {
     const cycle = walking ? sin(p.walk * 15) * (front ? 1 : -1) : 0;
     const hx = q.x + (front ? -10 : 10),
       hy = q.waist + 9;
-    const fx = (front ? q.front : q.rear) + cycle * 22,
+    let fx = (front ? q.front : q.rear) + cycle * 22,
       fy = (front ? -8 - q.lift : -12) - Math.max(0, cycle) * 20;
+    if (moving) {
+      const stride = cycle * along * (1 - 0.87 * plant);
+      fx =
+        (front ? q.front : q.rear) +
+        stride * 29 +
+        plant * (1 - along) * (front ? 10 : 13);
+      fy = (front ? -8 - q.lift : -12) - Math.max(0, cycle) * 19 * (1 - plant);
+    }
     const len = Math.hypot(fx - hx, fy - hy);
     const bend = Math.sqrt(Math.max(22, 60 ** 2 - (len * len) / 4));
     const kx = (hx + fx) * 0.5 - (bend * (fy - hy)) / len,
@@ -1104,9 +1672,11 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
     c.save();
     c.translate(handX, handY);
     c.rotate(blade);
-    c.scale(q.length / 195, 1);
-    line(-17, 0, 28, 0, "#20192c", 9);
-    line(-17, 0, 26, 0, gold, 2);
+    // Only project the blade. Neither guard nor pommel changes size.
+    c.translate(-18, 0);
+    c.scale((q.length - 18) / 177, 1);
+    c.translate(18, 0);
+
     c.beginPath();
     c.moveTo(-13, -10);
     c.lineTo(-161, -6);
@@ -1129,12 +1699,11 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
     c.lineWidth = 2;
     c.stroke();
     line(-16, 7, -172, 3, "#fff1c6", 2.9);
-    line(-13, -16, -13, 16, "#322339", 9);
-    line(-15, -14, -15, 14, gold, 2.5);
+
     c.restore();
   }
   const behind = q.blade > 1.08 || q.blade < -1.8;
-  if (t > -0.085 && t < 0.145) {
+  if (Array.isArray(k) || (t > -0.085 && t < 0.145)) {
     c.save();
     c.globalCompositeOperation = "lighter";
     let next = q;
@@ -1177,7 +1746,7 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
   c.save();
   c.translate(q.x, q.waist);
   c.rotate(q.angle);
-  part("rearArm", 298, 226, 13, -42, rad * (q.sway * 0.76 + 19));
+  part("rearArm", 298, 226, 13, -42, q.freeArm);
   ellipse(0, 0, 23, 18, "#292137");
   part("chest", 287, 268, 0, 0, 0, 1.12, 1.12);
   line(-9, -49, -11, -62, "#edc1ad", 13);
@@ -1203,8 +1772,8 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
     "sleeve",
     q.elbowX,
     q.elbowY,
-    handX,
-    handY,
+    q.wristX,
+    q.wristY,
     245,
     251,
     203,
@@ -1213,7 +1782,157 @@ function articulatedStrike(k, t, face, aim, x, y, walking) {
     20,
   );
   if (!behind) sword();
-  part("fist", 199, 249, handX, handY, blade, 1.19, 1.19);
+  // Cuff follows the radius, the palm bridges to the handle, fingers wrap over it.
+  c.save();
+  c.translate(q.wristX, q.wristY);
+  c.rotate(q.forearm);
+  line(0, -10, 0, 10, "#21182d", 9);
+  line(-2, -9, -2, 9, "#dd9961", 2);
+  c.restore();
+  c.save();
+  c.translate(handX, handY);
+  c.rotate(q.palm);
+  ellipse(2, 0, 15, 11, "#201932");
+  ellipse(1, -2, 12, 9, "#55435c");
+  c.rotate(blade - q.palm);
+  line(-18, 0, 30, 0, "#160f24", 10);
+  line(-17, -2, 30, -2, "#99523a", 3);
+  for (let i = 14; i < 27; i += 5) line(i, -4, i + 3, 4, "#d5985a", 2);
+  ellipse(30, 0, 4, 6, gold);
+  line(-17, -17, -17, 17, "#211832", 9);
+  line(-19, -15, -19, 15, gold, 3);
+  ellipse(-17, 0, 5, 5, "#c13227");
+  for (let j = 0; j < 4; j++) {
+    const x = -10 + j * 5,
+      y = 9 - j;
+    line(x, 0, x + 1, y, "#1b1428", 7);
+    line(x, 0, x + 1, y - 1, "#785767", 4);
+    line(x, 0, x + 1, 3, "#efb496", 3);
+  }
+  line(4, -7, -9, -3, "#20192c", 9);
+  line(3, -8, -9, -4, "#ffc7a2", 5);
+  c.restore();
+  c.restore();
+}
+
+// Two hooked horns frame the target. Keep the centre clear for the actor.
+function huntMark(x, y, age, span, n) {
+  const end = span - age;
+  c.save();
+  c.translate(x, y);
+  c.globalAlpha = clamp(Math.min(age * 34, end * 7), 0, 1);
+  const radius =
+    58 + 24 * Math.exp(-age * 38) + 15 * clamp(1 - end / 0.2, 0, 1);
+  c.rotate(age * 2.4);
+  for (let side = 0; side < 2; side++) {
+    c.rotate(Math.PI);
+    c.beginPath();
+    c.arc(0, 0, radius, -1.22, 0.74);
+    c.strokeStyle = "#1c112fe0";
+    c.lineWidth = 5;
+    c.stroke();
+    c.strokeStyle = "#ef4035";
+    c.lineWidth = 1.6;
+    c.stroke();
+    c.save();
+    c.translate(radius, 0);
+    c.beginPath();
+    c.moveTo(0, 22);
+    c.lineTo(-6, -6);
+    c.lineTo(0, 0);
+    c.lineTo(10, -21);
+    c.lineTo(7, -5);
+    c.lineTo(15, -9);
+    c.closePath();
+    c.fillStyle = gradient(0, -19, 0, 20, "#ffde9a", "#ef4627", "#76132b");
+    c.fill();
+    line(1, 12, 6, -4, "#fff0c3", 1.4);
+    c.restore();
+    for (let j = 0; j < 5; j++) {
+      const a = -1.11 + j * 0.21;
+      c.save();
+      c.rotate(a);
+      c.translate(radius - 6, 0);
+      c.beginPath();
+      c.moveTo(0, 4);
+      c.lineTo(-6, -5);
+      c.lineTo(0, -2);
+      c.closePath();
+      c.fillStyle = 2 * j + side < n ? gold : "#a03246";
+      c.fill();
+      c.restore();
+    }
+  }
+  c.restore();
+}
+function huntCut(x, y, j, last, u) {
+  if (u < 0 || u >= 1) return;
+  const angle = last ? -0.92 : (j % 2 ? 0.61 : -0.61) + 0.15 * sin(j * 2);
+  const r = 1 - u,
+    L = last ? 149 : 104;
+  c.save();
+  c.translate(x, y);
+  c.rotate(angle);
+  if (j % 2 && !last) c.rotate(Math.PI);
+  c.globalAlpha = r ** 0.72;
+  const head = L * (1 - 1.18 * r ** 7),
+    tail = -L * (0.7 + 0.3 * r);
+  // A calligraphic edge with scale barbs on its trailing side.
+  c.save();
+  c.scale(1, (last ? 1.6 : 1) * (0.32 + 0.68 * r));
+  c.beginPath();
+  c.moveTo(tail, 13);
+  c.quadraticCurveTo(-33, -18, head, -4);
+  c.quadraticCurveTo(20, -1, tail, 13);
+  c.fillStyle = gradient(
+    tail,
+    0,
+    head,
+    0,
+    "#25163700",
+    "#160e28",
+    "#bb1935",
+    "#ff7b3c",
+  );
+  c.fill();
+  c.beginPath();
+  c.moveTo(tail, 10);
+  c.quadraticCurveTo(-12, -17, head, -4);
+  c.strokeStyle = gradient(tail, 0, head, 0, "#b0182900", "#ff3524", "#ffe5ad");
+  c.lineWidth = 3;
+  c.stroke();
+  for (let i = 0; i < 6; i++) {
+    const a = tail + (head - tail) * (0.19 + i * 0.096),
+      h = (6 - i) * 2 + 5;
+    c.beginPath();
+    c.moveTo(a, 0);
+    c.lineTo(a - 22, h);
+    c.lineTo(a - 11, h * 0.17);
+    c.lineTo(a - 23, h * 0.36);
+    c.closePath();
+    c.fillStyle = i % 2 ? "#ad193b" : "#fb482c";
+    c.fill();
+  }
+  line(tail, 6, head, -4, last ? "#fff8d4" : "#ffd49a", last ? 2.6 : 1.2);
+  c.restore();
+  glow(head, -4, 46, 10, red, 0.69);
+  for (let i = 0; i < (last ? 27 : 9); i++) {
+    const seed = sparkSeed(i + j * 32),
+      d = (seed - 0.43) * L * (1.1 + u);
+    const h = sin(i * 37 + j) * u * (last ? 75 : 35);
+    line(d, h, d + 10 * r, h - 3 * r, i % 3 ? red : gold, 1.5 * r);
+  }
+  if (last) {
+    c.save();
+    c.scale(0.74, 0.74);
+    drawDragon({
+      x: head / 0.74,
+      y: 37,
+      a: 0,
+      age: (0.24 + 0.76 * u) * flight,
+    });
+    c.restore();
+  }
   c.restore();
 }
 
@@ -1226,21 +1945,72 @@ function hero() {
     c.globalAlpha = 0.74 + 0.24 * cos(clock * 49);
   if (p.recoil)
     c.translate(face * 7 * sin(p.recoil * 13), -3 * sin(p.recoil * 13));
+  if (cast && !p.pulses) {
+    const v = clamp((0.95 - cast) / releaseTime, 0, 1);
+    for (let j = 0; j < 16; j++) {
+      const a = (j * T) / 16 + v * 1.3,
+        r = 115 - 88 * v;
+      line(
+        x + r * cos(a),
+        y - 39 + r * 0.55 * sin(a),
+        x + (r + 17) * cos(a - 0.13),
+        y - 39 + (r + 17) * 0.55 * sin(a - 0.13),
+        j % 2 ? gold : red,
+        1 + v,
+      );
+    }
+  }
+  if (p.boost || cast) {
+    const charge = cast ? clamp((0.95 - cast) / releaseTime, 0, 1) : 1;
+    c.save();
+    c.shadowBlur = 0;
+    glow(x, y - 30, 65, 82, red, 0.38 * charge);
+    ellipse(x, y, 35 + charge * 10, 11, "#ff944d99", 1.4);
+    for (let i = 0; i < 12; i++) {
+      const v = (i * 0.618 + clock * 0.95) % 1,
+        ax = x + cos(i * 4 + clock * 2) * 39;
+      line(ax, y - v * 79, ax + 4, y - v * 79 - 9, gold, (1 - v) * 2 * charge);
+    }
+    c.restore();
+  }
   if (p.rush || cast) {
-    // Alternate downward and upward strokes, with the last pulse landing a heavy chop.
+    // The rig and damage sample the same contact times.
     const rush = p.rush > 0,
-      elapsed = rush ? 0.68 - p.rush : 0.95 - cast;
-    const interval = rush ? 0.128 : 0.146,
-      bias = rush ? 0 : 0.08;
-    const index = clamp(
-      Math.floor((elapsed - bias + interval * 0.47) / interval),
-      0,
-      rush ? 4 : 5,
-    );
-    const k = index === (rush ? 4 : 5) ? 2 : rush ? index % 2 : 1 - (index % 2);
-    const rel = elapsed - bias - index * interval;
-    const phase = rel < 0 ? rel * (k === 2 ? 1.35 : 1) : rel * 1.14;
-    articulatedStrike(k, phase, face, rush ? p.a : p.aim, x, y, walk);
+      age = rush ? p.span - p.rush : 0.95 - cast;
+    const track = rush ? chaseKeys[p.limit - 10] : skyKeys;
+    if (rush) {
+      const target = p.focus?.hp > 0 ? p.focus : p.anchor;
+      const point = pursuitPoint(age, p.limit, p, target);
+      c.shadowBlur = 0;
+      huntMark(
+        target.x,
+        target.y - size[target.k ?? 0] * 0.42,
+        age,
+        p.span,
+        p.strikes,
+      );
+      ellipse(x, y, 28, 9, "#2b1531", 4);
+      ellipse(x, y, 28, 9, gold, 1.3);
+      for (const lag of [0.047, 0.024]) {
+        if (age < lag) continue;
+        const prev = pursuitPoint(age - lag, p.limit, p, target);
+        c.save();
+        c.globalAlpha = lag > 0.03 ? 0.13 : 0.29;
+        articulatedStrike(
+          track,
+          age - lag,
+          prev.face,
+          0,
+          prev.x,
+          prev.y,
+          false,
+        );
+        c.restore();
+      }
+      articulatedStrike(track, age, point.face, 0, point.x, point.y, false);
+    } else {
+      articulatedStrike(track, age, face, p.aim, x, y, false);
+    }
   } else if (dash)
     frame(
       "step1",
@@ -1250,8 +2020,16 @@ function hero() {
       y,
     );
   else if (atk) {
+    const style = p.cut + (p.hot ? 3 : 0);
+    const time = cuts[p.cut].duration - atk - cuts[p.cut].contact;
+    if (p.cut === 2 && time > -0.052 && time < 0.12) {
+      c.save();
+      c.globalAlpha = 0.19 * Math.sin((Math.PI * (time + 0.052)) / 0.172);
+      articulatedStrike(style, time - 0.045, face, p.a, x, y, walk);
+      c.restore();
+    }
     articulatedStrike(
-      p.cut,
+      p.cut + (p.hot ? 3 : 0),
       cuts[p.cut].duration - atk - cuts[p.cut].contact,
       face,
       p.a,
@@ -1259,15 +2037,15 @@ function hero() {
       y,
       walk,
     );
-  } else if (!walk && p.guard && clock <= p.chain && p.cut !== 2) {
+  } else if (p.guard && clock <= p.chain && p.cut !== 2) {
     articulatedStrike(
-      p.cut,
+      p.cut + (p.hot ? 3 : 0),
       cuts[p.cut].duration - cuts[p.cut].contact,
       face,
       p.a,
       x,
       y,
-      false,
+      walk,
     );
   } else if (walk) {
     const phase = Math.floor(walk * 25);
@@ -1459,7 +2237,7 @@ function actionBanner() {
   const t = clock - p.skill;
   if (!p.cast && !p.rush) return;
   const power = p.cast > 0,
-    span = power ? 0.95 : 0.68;
+    span = power ? 0.95 : p.span;
   const fade = clamp(Math.min(t * 13, (span - t) * 7), 0, 1);
   c.save();
   c.globalAlpha = fade;
@@ -1488,9 +2266,9 @@ function actionBanner() {
   }
   line(0, 23, 363, 2, gold, 3);
   line(0, 118, 291, 105, red, 5);
-  text(power ? "破 流" : "绝 影", 28, 72, 33, white, "left", 900);
+  text(power ? names[3] : names[2], 22, 70, 23, white, "left", 900);
   text(
-    power ? "六段环斩  /  可转向" : "五连追斩  /  自动转移",
+    power ? "龙气追敌  /  强化六秒" : "追斩  " + p.strikes + " / " + p.limit,
     30,
     96,
     13,
@@ -1870,7 +2648,10 @@ function swordTrail(f, u) {
   const phase = f.x * 0.027 + f.y * 0.006 + f.a * 3;
   c.rotate(f.a);
   if (arc) {
-    c.scale(1, f.reverse ? -1 : 1);
+    c.scale(
+      1,
+      (f.reverse ? -1 : 1) * (f.basic === 0 ? 0.48 : f.basic === 2 ? 0.64 : 1),
+    );
     c.transform(1, 0, f.tilt * 0.76, 1, 0, 0);
   }
   const end = arc
@@ -2002,7 +2783,7 @@ function swordTrail(f, u) {
 // Keep the sparks in world space once the slash has passed their location.
 function drift(f, u) {
   const elapsed = u * f.max,
-    arc = f.source === "slash",
+    arc = f.source === "slash" || f.source === "blade",
     wave = f.source === "wave";
   const n = arc ? (f.skill ? 42 : 32) : wave ? 26 : 16;
   c.globalCompositeOperation = "lighter";
@@ -2023,6 +2804,8 @@ function drift(f, u) {
         : (t * 2 - 1) * f.length;
     let y = sin(a) * rad + (z - 0.5) * 24;
     let x = cos(a) * rad + (f.tilt || 0) * y;
+    if (f.basic === 0) y *= 0.48;
+    if (f.basic === 2) y *= 0.64;
     if (f.reverse) y = -y;
     const dir = f.a + (f.reverse ? -a : a) + (z - 0.5) * 2.6;
     const velocity = (1 - (1 - life) ** 2) * (0.36 + q) * 74;
@@ -2084,6 +2867,33 @@ function effectDraw(f) {
   c.translate(f.x, f.y);
   c.globalAlpha = Math.min(1, 2 * r);
   switch (f.kind) {
+    case "ribbon": {
+      c.rotate(f.a);
+      c.globalCompositeOperation = "lighter";
+      const d = f.reach,
+        x0 = f.beam ? 28 : -d,
+        tip = x0 + (d - x0) * (1 - r ** 5);
+      for (let j = -2; j <= 2; j++) {
+        const bend = j * (f.beam ? 22 : 8) * r;
+        c.beginPath();
+        c.moveTo(x0, 0);
+        c.bezierCurveTo(
+          x0 + d * 0.28,
+          bend,
+          tip - d * 0.36,
+          -bend * 1.4,
+          tip,
+          0,
+        );
+        c.quadraticCurveTo((tip + x0) / 2, bend * 0.5 + 5 * r, x0, 0);
+        c.fillStyle = gradient(x0, 0, tip, 0, f.col + "00", f.col, white);
+        c.globalAlpha = r * r * (j ? 0.24 : 0.95);
+        c.fill();
+      }
+      c.globalAlpha = r;
+      glow(tip, 0, 44, 6, f.col, 0.8);
+      break;
+    }
     case "thorns":
       if (Math.abs(f.x - p.x) < 65 && f.y >= p.y - 12 && f.y < p.y + 135)
         c.globalAlpha *= 0.46;
@@ -2125,23 +2935,21 @@ function effectDraw(f) {
         );
       }
       break;
+    case "hunt":
+      huntCut(0, 0, f.j, f.last, u);
+      break;
     case "thread": {
       c.rotate(f.a);
       for (let i = -1; i <= 1; i++) {
         c.beginPath();
         c.moveTo(15 + u * f.d * 0.7, 0);
         c.quadraticCurveTo(f.d * 0.65, i * r * 39, f.d, 0);
-        c.strokeStyle = i === 0 ? white : f.col;
+        c.strokeStyle = i === 0 ? gold : i === 1 ? "#25142e" : f.col;
         c.lineWidth = r * (i ? 1 : 3);
         c.stroke();
       }
       break;
     }
-    case "echo":
-      c.globalAlpha = r * 0.76;
-      c.globalCompositeOperation = "lighter";
-      frame("cut1", 7, f.face, -cos(f.a) * 56, 34 - sin(f.a) * 56, 133);
-      break;
     case "defeat": {
       const w = size[f.k];
       const launch = (1 - r ** 3) * f.force,
@@ -2211,6 +3019,9 @@ function effectDraw(f) {
     case "embers":
       drift(f, u);
       break;
+    case "blade":
+      bladeWake(f, u);
+      break;
     case "contact":
       impact(f, u);
       break;
@@ -2235,18 +3046,22 @@ function world() {
     const ratio = f.life / f.max;
     if (f.kind === "contact")
       glow(f.x, f.y + 37, 103, 30, "#ff5d22", 0.49 * ratio);
-    if (f.kind === "wave" || f.kind === "slash")
+    if (f.kind === "wave" || f.kind === "slash" || f.kind === "blade")
       glow(f.x, f.y + 44, 182, 54, f.col, 0.15 * ratio);
   }
   c.restore();
   for (let e of mobs) telegraph(e);
   rootWarnings();
-  if (mouse && mode === "play") {
+  if (mouse && mode === "play" && (!p.cast || p.pulses)) {
     const a = angle({ x: p.x - cam.x, y: p.y - cam.y - 36 }, mouse);
     c.save();
     c.translate(p.x, p.y - 36);
     c.rotate(a);
-    const range = p.cast ? 535 : cuts[p.atk ? p.cut : combo % 3].reach;
+    const range = p.cast
+      ? 216
+      : ((p.atk ? p.hot : p.boost) ? empowered : cuts)[
+          p.atk ? p.cut : combo % 3
+        ].reach;
     line(
       41,
       0,
@@ -2263,17 +3078,17 @@ function world() {
     ellipse(o.x, o.y, s, 8, "#07102670");
   }
   for (let f of fx)
-    if (["ghost", "seal", "wake", "echo", "defeat"].includes(f.kind))
-      effectDraw(f);
+    if (["ghost", "seal", "wake", "defeat"].includes(f.kind)) effectDraw(f);
   let hidden = false;
   for (let e of [...mobs].sort((a, b) => a.y - b.y)) {
-    if (!hidden && e.y > p.y) {
+    if (!hidden && !p.rush && e.y > p.y) {
       hero();
       hidden = true;
     }
     enemy(e);
   }
   if (!hidden) hero();
+  for (const d of dragons) drawDragon(d);
   if (boss?.hp > 0 && boss.roots)
     for (const root of boss.roots) {
       c.beginPath();
@@ -2300,7 +3115,7 @@ function world() {
     c.restore();
   }
   for (let f of fx)
-    if (!["ghost", "seal", "wake", "echo", "defeat", "label"].includes(f.kind))
+    if (!["ghost", "seal", "wake", "defeat", "label"].includes(f.kind))
       effectDraw(f);
   for (let s of shots) {
     ellipse(s.x, s.y - 23, 9, 9, "#9e160e");
@@ -2396,20 +3211,35 @@ function hud() {
     white,
   );
   for (let [x, key, name, status, done] of [
-    [825, "Q", "绝影", p.qcd ? p.qcd.toFixed(1) + "s" : "就绪", !p.qcd],
-    [610, "空格", "闪避", p.cd ? p.cd.toFixed(1) + "s" : "就绪", !p.cd],
+    [825, "Q", names[2], p.qcd ? p.qcd.toFixed(1) + "s" : "就绪", !p.qcd],
+    [
+      610,
+      "空格",
+      equipped(1) ? names[1] : "闪避",
+      p.cd ? p.cd.toFixed(1) + "s" : "就绪",
+      !p.cd,
+    ],
     [
       1040,
       "E",
-      "赤霄 · 破流",
-      p.sp >= 100 ? "释放" : Math.floor(p.sp) + "%",
-      p.sp >= 100,
+      p.boost ? "强化普攻" : names[3],
+      p.boost
+        ? p.boost.toFixed(1) + "s"
+        : p.sp >= 100
+          ? "释放"
+          : Math.floor(p.sp) + "%",
+      p.boost > 0 || p.sp >= 100,
     ],
   ]) {
+    if ((key === "Q" && !equipped(2)) || (key === "E" && !equipped(3)))
+      continue;
+    if (key === "E" && p.boost)
+      box(x, 637, (205 * p.boost) / boostTime, 5, red);
+    if (key === "空格" && p.night) box(x, 640, (205 * p.night) / 1.12, 3, ice);
     box(x, 644, 205, 53, done ? "#0c172de8" : "#061023ac");
     box(x, 695, 205, 2, done ? gold : "#687b98");
     text(key, x + 13, 677, 16, gold);
-    text(name, x + 56 - (key === "E" ? 16 : 0), 677, 18);
+    text(name, x + (key === "空格" ? 54 : 35), 677, 16);
     text(status, x + 193, 677, 15, done ? gold : ice, "right");
   }
   if (clock < 5 && !p.rush && !p.cast)
@@ -2442,12 +3272,13 @@ function title() {
   text("双环泵站     /     赤刃明霄陈", 77, 352, 22, gold);
   line(76, 395, 450, 395, "#aac8e877");
   text("撑过前哨围攻，击败黑流之主。", 76, 443, 20);
-  text("闸门开启时，借水流将追兵冲入深潭。", 76, 477, 18, "#c1cfde");
+  text("0 全技能    1 奔夜    2 绝影-驰    3 天喟", 76, 477, 17, ice);
+  text("当前携带    /    " + names[loadout], 76, 511, 18, gold);
   box(76, 539, 324, 66, "#ed4835");
   text("开始作战", 99, 581, 24);
   text("ENTER   →", 376, 580, 16, white, "right");
-  text("WASD  移动      空格  闪避      Q  绝影      E  破流", 77, 656, 17);
-  text("F11   全屏     /     v0.7", 1220, 656, 15, white, "right");
+  text("WASD  移动      空格  闪避      Q  绝影-驰      E  天喟", 77, 656, 17);
+  text("F11   全屏     /     v0.19", 1220, 656, 15, white, "right");
 }
 function draw() {
   if (mode === "load") {
